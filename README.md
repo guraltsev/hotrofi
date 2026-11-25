@@ -54,6 +54,9 @@ In order, this
 
 Then press Win. `hotrofi doctor` checks everything.
 
+`hotrofi help` lists the commands; `hotrofi help COMMAND` (or `hotrofi COMMAND --help`) explains one, with its
+options and examples, and changes nothing. A wrong option or argument changes nothing either (exit status 2).
+
 **Update:** `hotrofi install --ff`. hotrofi runs from this folder, so updating means bringing the folder up to
 date and installing again:
 

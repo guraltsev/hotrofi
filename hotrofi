@@ -28,19 +28,140 @@ hotrofi doctor                    check everything, the settings too
 
 hotrofi install [--ff] [--no-sudo] [--no-packages]
                                   packages, rofi-calc, settings, service, key; says when
-                                  upstream has newer commits than this checkout
-        --ff                     first bring the checkout up to date (git fast-forward only),
-                                 then install from what was pulled; when that is not possible
-                                 (local changes in the way, diverged, upstream unreachable)
-                                 it says what to solve and changes nothing
-        --no-sudo                never run sudo: print the command for you to run
-        --no-packages            do not look at packages at all
-        e.g.  hotrofi install          install as it is; says "origin/main has 2 newer commit(s)"
-              hotrofi install --ff     pull those, then install them
+                                  upstream has newer commits; --ff pulls them first
 hotrofi uninstall                 service, key, plugin and link away; settings and packages stay
 hotrofi build                     build the plugins again (after a rofi update)
+
+hotrofi help COMMAND              one command in detail, with examples (or: hotrofi COMMAND --help)
 U
 }
+
+# help_for COMMAND: that command's help; 1 when there is no such command
+help_for() {
+    case $1 in
+    open) cat <<'U' ;;
+usage: hotrofi open [MODULE [TEXT]]
+
+Without MODULE: open the box, or close it when it is open (what the key does).
+With MODULE: open that module (see hotrofi list), with TEXT already typed.
+
+Examples:
+  hotrofi open                    the box, e.g. from a shortcut of your own
+  hotrofi open windows            only the windows
+  hotrofi open calc "2+2"         the calculator, with 2+2 typed
+U
+    list) cat <<'U' ;;
+usage: hotrofi list
+
+The modules, yours and hotrofi's, each with its keyword and what it does.
+Type the keyword and a space in the box to go to that module.
+
+Example:
+  hotrofi list
+U
+    new) cat <<'U' ;;
+usage: hotrofi new NAME
+
+Start a module of your own: ~/.config/hotrofi/modules/NAME, a small example to edit.
+NAME: lowercase letters, digits, - and _. An existing file is never overwritten.
+
+Example:
+  hotrofi new notes               then edit ~/.config/hotrofi/modules/notes
+  hotrofi open notes              and try it
+U
+    config) cat <<'U' ;;
+usage: hotrofi config
+
+Say where the settings are (config.toml, config.rasi, theme.rasi, rules.toml in
+~/.config/hotrofi) and create the ones that are missing; existing files stay as they are.
+
+Example:
+  hotrofi config
+U
+    doctor) cat <<'U' ;;
+usage: hotrofi doctor
+
+Check everything: rofi, the settings, the service, the plugins, the key; each line
+says ok or FAIL, and what to do. Exits 1 when something failed. Changes nothing.
+
+Example:
+  hotrofi doctor
+U
+    install) cat <<'U' ;;
+usage: hotrofi install [--ff] [--no-sudo] [--no-packages]
+
+Install, or install again after an update, from this checkout (hotrofi runs from it):
+packages, the settings (existing files stay), the link ~/.local/bin/hotrofi, the
+plugins (rofi-calc and the lists), the key and the service.
+It first asks the checkout's upstream (git fetch, 30 s at most, never a password) and
+at the end says when upstream has newer commits that are not in use yet.
+
+  --ff            first bring the checkout up to date (git fast-forward only), then
+                  install from what was pulled. When that is not possible (local
+                  changes in the way, diverged history, upstream unreachable) it says
+                  what to solve and changes nothing
+  --no-sudo       never run sudo: print the package command for you to run
+  --no-packages   do not look at packages at all (e.g. an unsupported system)
+
+Examples:
+  ./hotrofi install               the first time, in the checkout
+  hotrofi install                 install as it is; says "origin/main has 2 newer commit(s)"
+  hotrofi install --ff            pull those, then install them
+  hotrofi install --ff --no-sudo  the same, never running sudo
+U
+    uninstall) cat <<'U' ;;
+usage: hotrofi uninstall
+
+Stop the service, give the key and KRunner back (in a Plasma session), remove the
+link ~/.local/bin/hotrofi and the plugins. The settings (~/.config/hotrofi) and the
+packages stay; ./hotrofi install brings it all back.
+
+Example:
+  hotrofi uninstall
+U
+    build) cat <<'U' ;;
+usage: hotrofi build
+
+Build rofi-calc and the list plugin again, into ~/.local/lib/hotrofi: after an update
+of rofi breaks the calculator or the lists.
+
+Example:
+  hotrofi build
+U
+    daemon) cat <<'U' ;;
+usage: hotrofi daemon
+
+Run hotrofid, the service that keeps the box ready and takes the key. Its systemd
+user service (hotrofi.service, set up by install) runs it; start it yourself only
+on a desktop without systemd.
+
+Example:
+  systemctl --user restart hotrofi    rather than running it by hand
+U
+    detect) cat <<'U' ;;
+usage: hotrofi detect
+
+Print which package list install uses on this system: fedora, debian, arch or suse.
+
+Example:
+  hotrofi detect
+U
+    help) cat <<'U' ;;
+usage: hotrofi help [COMMAND]
+
+All commands, or one in detail. hotrofi COMMAND --help (or -h) is the same.
+
+Examples:
+  hotrofi help
+  hotrofi help install
+U
+    *) return 1 ;;
+    esac
+}
+# usage_error COMMAND MESSAGE: exit 2, nothing changed
+usage_error() { printf 'hotrofi: %s\n(hotrofi help %s)\n' "$2" "$1" >&2; exit 2; }
+# no_args COMMAND ARGS...: for commands without options
+no_args() { (( $# < 2 )) || usage_error "$1" "$1 takes no arguments, not '$2'"; }
 
 # --- packages ---
 detect() {
@@ -156,7 +277,7 @@ cmd_install() {
             --ff) ff=1 ;;
             --no-packages) packages=0; opts+=("$1") ;;
             --no-sudo) use_sudo=0; opts+=("$1") ;;
-            *) die "unknown option $1 (the key and all else: $conf/config.toml)" ;;
+            *) usage_error install "unknown option $1 (the key and all else: $conf/config.toml)" ;;
         esac; shift
     done
     (( EUID )) || die "run it as yourself; it asks for sudo when needed"
@@ -247,18 +368,25 @@ M
     say "$f: edit it; try it with: hotrofi open $n"
 }
 
-case ${1-help} in
+cmd=${1-help}
+# COMMAND -h/--help: that command's help, before anything runs. For open, only right after it (TEXT may be anything);
+# for install, among its options.
+case ${2-} in -h|--help) if help_for "$cmd"; then exit 0; fi ;; esac
+if [[ $cmd == install ]]; then for a in "${@:2}"; do [[ $a == -h || $a == --help ]] && { help_for install; exit 0; }; done; fi
+case $cmd in
     open)      shift; exec "$repo/bin/hotrofi-open" "$@" ;;
-    daemon)    exec "$repo/bin/hotrofid" ;;
+    daemon)    no_args "$@"; exec "$repo/bin/hotrofid" ;;
     install)   shift; cmd_install "$@" ;;
-    uninstall) cmd_uninstall ;;
-    build)     build_calc; build_plugin ;;
-    config)    "$repo/bin/hotrofi_conf.py" files; say "$conf/config.toml   what hotrofi does"
+    uninstall) no_args "$@"; cmd_uninstall ;;
+    build)     no_args "$@"; build_calc; build_plugin ;;
+    config)    no_args "$@"; "$repo/bin/hotrofi_conf.py" files; say "$conf/config.toml   what hotrofi does"
                say "$conf/config.rasi   rofi's options"; say "$conf/theme.rasi    the look"; say "$conf/rules.toml   what is hidden or put last" ;;
-    doctor)    cmd_doctor ;;
-    list)      cmd_list ;;
-    new)       cmd_new "${2-}" ;;
-    detect)    detect ;;
-    help|-h|--help) usage ;;
+    doctor)    no_args "$@"; cmd_doctor ;;
+    list)      no_args "$@"; cmd_list ;;
+    new)       (( $# <= 2 )) || usage_error new "new takes one NAME"; cmd_new "${2-}" ;;
+    detect)    no_args "$@"; detect ;;
+    help|-h|--help)
+        if (( $# < 2 )); then usage
+        elif ! help_for "$2"; then printf 'hotrofi: no command "%s"\n\n' "$2" >&2; usage >&2; exit 2; fi ;;
     *)         usage >&2; exit 2 ;;
 esac
