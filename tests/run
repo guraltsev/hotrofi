@@ -34,6 +34,28 @@ for p in fedora:fedora: ubuntu:debian:debian manjaro:arch:arch opensuse-tumblewe
     eq "detect $id" "$(HOTROFI_OS_RELEASE=$T/os ./hotrofi detect)" "$want"
 done
 
+# help: every command, as COMMAND --help, COMMAND -h and help COMMAND; usage errors exit 2; none writes anything
+E=$T/empty; mkdir -p "$E/home" "$E/run"; : >"$LOG"
+clean() { env HOME=$E/home XDG_CONFIG_HOME=$E/home/.config XDG_DATA_HOME=$E/home/.local/share XDG_STATE_HOME=$E/home/.local/state \
+              XDG_CACHE_HOME=$E/home/.cache XDG_RUNTIME_DIR=$E/run HOTROFI_OS_RELEASE=$E/none "$@" </dev/null; }
+cmds=$(./hotrofi help | sed -nE 's/^hotrofi ([a-z]+).*/\1/p' | sort -u | paste -sd' ')
+eq "help lists the commands" "$cmds" "build config doctor help install list new open uninstall"
+for c in $cmds daemon detect; do
+    for a in "$c --help" "$c -h" "help $c"; do
+        out=$(clean ./hotrofi $a 2>&1); st=$?
+        eq "$a: exit" "$st" 0; has "$a: usage" "$out" "usage: hotrofi $c"; has "$a: example" "$out" "Example"
+    done
+done
+for a in "install --ff --help" "install --no-sudo -h" "new --help" "open -h"; do
+    out=$(clean ./hotrofi $a 2>&1); eq "$a: exit" "$?" 0
+    has "$a: usage" "$out" "usage: hotrofi ${a%% *}"
+done
+usage_err() { out=$(clean ./hotrofi "$@" 2>&1); eq "usage error: $*" "$?" 2; has "usage error: $*: points to help" "$out" "hotrofi help"; }
+usage_err install --nope; usage_err install --ff --nope; usage_err list x; usage_err doctor -v; usage_err uninstall now
+usage_err build x; usage_err config x; usage_err detect x; usage_err daemon x; usage_err new a b; usage_err help nope; usage_err nope
+eq "help and usage errors write nothing" "$(find "$E" -mindepth 1 | sed "s#$E/##" | sort | paste -sd' ')" "home run"
+eq "... and run nothing" "$(cat "$LOG")" ""
+
 . <(grep -E '^CALC_(TAG|COMMIT)=' hotrofi)
 has "license file: the rofi-calc we build" "$(cat THIRD-PARTY-LICENSES.md)" "$CALC_COMMIT"
 # sudo only after a yes
@@ -90,7 +112,7 @@ mv "$T/up" "$T/up.away"; inst "$CO/hotrofi" install --no-packages; eq "upstream 
 has "... and says so" "$out" "could not ask upstream"
 : >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages; eq "upstream unreachable: --ff refuses" "$st" 1
 has "... says why" "$out" "could not ask upstream"; eq "... installs nothing" "$(cat "$LOG")" ""; mv "$T/up.away" "$T/up"
-inst "$CO/hotrofi" install --ff --nope; eq "install: unknown option" "$st" 1
+inst "$CO/hotrofi" install --ff --nope; eq "install: unknown option" "$st" 2
 mkdir "$T/plain"; git -C "$CO" ls-files -z | (cd "$CO" && xargs -0 cp --parents -t "$T/plain")
 inst "$T/plain/hotrofi" install --no-packages; eq "a checkout without git installs" "$st" 0
 inst "$T/plain/hotrofi" install --ff --no-packages; eq "... but --ff refuses" "$st" 1; has "... saying why" "$out" "is not a git repository"
