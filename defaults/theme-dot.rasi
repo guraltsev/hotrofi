@@ -1,0 +1,14 @@
+/* hotrofi: theme.rasi, but with a dot before windows in Apps instead of a line (~/.config/hotrofi/theme-dot.rasi)
+ *
+ * To use it: in config.rasi, @theme "theme-dot" instead of @theme "theme".
+ * Everything else comes from theme.rasi, so your changes there count here too.
+ */
+@import "theme"
+
+/* Windows are "active" rows; other rows have the dot unseen, so that all line up.
+   Colour: background-color in the last line, e.g. #e05561 for red. Size: size, with half of it as border-radius;
+   padding is what centres it: (icon size - size) / 2 */
+element { border: 0px; children: [ dot, element-icon, element-text ]; }
+dot { orientation: vertical; expand: false; padding: 9px 0px; background-color: transparent; children: [ icon-dot ]; }
+icon-dot { size: 6px; expand: false; border-radius: 3px; background-color: transparent; vertical-align: 0.5; }
+icon-dot normal.active, icon-dot alternate.active, icon-dot selected.active { background-color: @accent; }
