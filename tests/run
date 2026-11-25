@@ -9,6 +9,8 @@ export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local
        XDG_STATE_HOME=$T/home/.local/state XDG_CACHE_HOME=$T/home/.cache XDG_CURRENT_DESKTOP=KDE
 mkdir -p "$XDG_CONFIG_HOME" "$T/bin"; export PATH=$T/bin:$PATH LOG=$T/log
 mkdir -p "$XDG_CONFIG_HOME/hotrofi"; echo "/* mine */" > "$XDG_CONFIG_HOME/hotrofi/theme.rasi"
+# This repository's own upstream is not asked (install --ff has its own tests, against a local upstream).
+export HOTROFI_PULLED=1
 fake() { printf '#!/bin/bash\n%s\n' "$2" > "$T/bin/$1"; chmod +x "$T/bin/$1"; }
 fake setsid 'shift; "$@"'
 fake xdg-open 'printf "open %s\n" "$*" >>"$LOG"'
@@ -51,6 +53,52 @@ has "config.toml made" "$out" "created $XDG_CONFIG_HOME/hotrofi/config.toml"
 eq "my file stays" "$(cat "$XDG_CONFIG_HOME/hotrofi/theme.rasi")" "/* mine */"
 eq "rofi untouched" "$([[ -e $XDG_CONFIG_HOME/rofi ]]; echo $?)" 1
 ./hotrofi install --no-packages >/dev/null 2>&1; eq "install twice" $? 0
+
+# install, install --ff: a checkout of its own with a local upstream; no network, no packages
+(
+unset HOTROFI_PULLED; export HOTROFI_OS_RELEASE=$T/none
+gitq() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c init.defaultBranch=main "$@" >/dev/null 2>&1; }
+mkdir "$T/up"; git ls-files -z | xargs -0 cp --parents -t "$T/up"; cp lib/upstream.sh "$T/up/lib/"
+gitq -C "$T/up" init; gitq -C "$T/up" add -A; gitq -C "$T/up" commit -m one
+gitq clone "$T/up" "$T/co"; CO=$T/co
+newer() { echo "$3" >> "$T/up/$2"; gitq -C "$T/up" commit -am "$1"; }
+inst() { out=$(cd / && "$@" 2>&1) && st=0 || st=$?; }
+inst "$CO/hotrofi" install --no-packages; eq "checkout: install" "$st" 0
+eq "... links the checkout" "$(readlink "$HOME/.local/bin/hotrofi")" "$CO/hotrofi"
+eq "nothing newer, nothing said" "$(grep -c -e newer -e warning <<<"$out")" 0
+inst "$HOME/.local/bin/hotrofi" install --no-packages; eq "install by the link, from anywhere" "$st" 0
+inst "$CO/hotrofi" install --ff --no-packages; has "--ff with nothing new" "$out" "already up to date with origin/main"
+eq "... installs" "$st" 0
+newer two hotrofi 'say "this is two"'; inst "$CO/hotrofi" install --no-packages
+eq "upstream newer: installs what is there" "$st" 0; eq "... without pulling" "$(grep -c 'this is two' "$CO/hotrofi")" 0
+has "... and says so" "$out" "1 newer commit(s), not in use yet"; has "... which" "$out" "  two"
+has "... and how to get it" "$out" "hotrofi install --ff"
+echo "# mine" >> "$CO/hotrofi"; inst "$CO/hotrofi" install --no-packages
+has "uncommitted changes are pointed out" "$out" "1 file(s) with uncommitted changes; they are in use too"
+: >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages; eq "--ff: local changes in the way" "$st" 1
+has "... says what to do" "$out" "Commit, stash or undo"; eq "... installs nothing" "$(cat "$LOG")" ""
+eq "... and keeps them" "$(tail -n 1 "$CO/hotrofi")" "# mine"
+gitq -C "$CO" checkout -- hotrofi; echo "# mine" >> "$CO/README.md"
+inst "$HOME/.local/bin/hotrofi" install --ff --no-packages; eq "--ff: local changes elsewhere do not matter" "$st" 0
+has "... pulls" "$out" "pulled 1 commit(s) from origin/main"
+has "... the pulled code installs, with the options" "$out" "this is two"
+eq "... and keeps the local change" "$(tail -n 1 "$CO/README.md")" "# mine"
+gitq -C "$CO" commit -am mine; newer three hotrofi '# three'; : >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages
+eq "--ff: diverged" "$st" 1; has "... says so" "$out" "cannot fast-forward"; eq "... installs nothing" "$(cat "$LOG")" ""
+inst "$CO/hotrofi" install --no-packages; eq "diverged: plain install works" "$st" 0; has "... and says what to solve" "$out" "solve it there"
+mv "$T/up" "$T/up.away"; inst "$CO/hotrofi" install --no-packages; eq "upstream unreachable: installs" "$st" 0
+has "... and says so" "$out" "could not ask upstream"
+: >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages; eq "upstream unreachable: --ff refuses" "$st" 1
+has "... says why" "$out" "could not ask upstream"; eq "... installs nothing" "$(cat "$LOG")" ""; mv "$T/up.away" "$T/up"
+inst "$CO/hotrofi" install --ff --nope; eq "install: unknown option" "$st" 1
+mkdir "$T/plain"; git -C "$CO" ls-files -z | (cd "$CO" && xargs -0 cp --parents -t "$T/plain")
+inst "$T/plain/hotrofi" install --no-packages; eq "a checkout without git installs" "$st" 0
+inst "$T/plain/hotrofi" install --ff --no-packages; eq "... but --ff refuses" "$st" 1; has "... saying why" "$out" "is not a git repository"
+"$T/plain/hotrofi" uninstall >/dev/null 2>&1; rm -rf "$T/plain" "$T/up" "$T/co"
+echo "$n $bad" >"$T/counts"
+)
+read -r n bad <"$T/counts"
+./hotrofi install --no-packages >/dev/null 2>&1; eq "install from this repository again" $? 0
 
 M=$PWD/modules C=$XDG_CONFIG_HOME/hotrofi/config.toml HOTROFI=$PWD/hotrofi HOTROFI_REPO=$PWD HOTROFI_LIB=$PWD/lib/module.sh XDG_RUNTIME_DIR=$T; export HOTROFI HOTROFI_REPO HOTROFI_LIB XDG_RUNTIME_DIR; export PATH=$HOME/.local/bin:$PATH
 text() { tr '\0\037' '|~' ; }
