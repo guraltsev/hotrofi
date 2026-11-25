@@ -10,7 +10,7 @@ hotrofi is [rofi](https://github.com/davatorium/rofi), kept loaded and invisible
 modules that are single files.
 
 - **Opens at once.** Nothing is started when you press the key.
-- **Windows and programs in one list**, programs by how often you use them.
+- **Windows and programs in one list**, programs by how often you use them. Windows have a thin line on the left.
 - **Tabs** (Ctrl+Tab) that keep what you typed: Apps, Windows, Projects, Recent, Files, Settings.
 - **Shift+Enter** on a row: close the window, put it last, hide it.
 - **Calculator and units** as you type (`20 EUR to USD`), through qalc.
