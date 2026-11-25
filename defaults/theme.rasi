@@ -19,10 +19,11 @@
 /* Everything, unless set otherwise: font and size first */
 * { font: "Noto Sans 12"; background-color: transparent; text-color: @fg; }
 
+/* Round corners, if you like them: border-radius: 8px; in window, inputbar or button */
 /* The box: width, place (location and anchor: north, center, south, ...; y-offset: from there) */
 window {
     width: 720px; location: north; anchor: north; y-offset: 18%;
-    background-color: @bg; border: 1px; border-color: @edge; border-radius: 12px;
+    background-color: @bg; border: 1px; border-color: @edge;
 }
 
 /* The order of the parts: e.g. mode-switcher before listview puts the tabs on top */
@@ -31,7 +32,7 @@ mainbox { children: [ inputbar, message, listview, mode-switcher ]; padding: 10p
 /* The line you type in */
 inputbar {
     children: [ prompt, entry ]; spacing: 8px; padding: 10px 12px;
-    background-color: @field; border-radius: 8px;
+    background-color: @field;
 }
 prompt { text-color: @accent; }
 entry { placeholder: "Type…"; placeholder-color: @dim; cursor-color: @accent; }
@@ -42,12 +43,13 @@ textbox { text-color: @accent; }
 
 /* The rows. lines: at most so many; fixed-height: true keeps the box as tall when there are fewer */
 listview { lines: 8; fixed-height: false; dynamic: true; scrollbar: false; spacing: 2px; }
-element { padding: 7px 12px; spacing: 12px; border-radius: 8px; children: [ element-icon, element-text ]; }
+element { padding: 7px 12px; spacing: 12px; children: [ element-icon, element-text ]; }
 /* Windows, in Apps, are "active" rows: a thin line on the left tells them from programs. Other rows have it
    too, unseen, so that all line up. border: top right bottom left; 0px everywhere: no line.
+   Do not give elements a border-radius with it: the line would curl around the corners.
    Coloured titles as well:  element normal.active { text-color: @accent; } */
-element { border: 0px 0px 0px 3px; border-color: transparent; }
-element normal.active, element alternate.active, element selected.active { border-color: @accent; }
+element { border: 0px 0px 0px 2px; border-color: transparent; }
+element normal.active, element alternate.active, element selected.active { border-color: @dim; }
 element selected { background-color: @select; }
 element selected.normal, element selected.active, element selected.urgent { text-color: @fg; }
 element-icon { size: 24px; vertical-align: 0.5; }
@@ -56,7 +58,7 @@ element-text { vertical-align: 0.5; text-color: inherit; highlight: bold; }
 
 /* The tabs */
 mode-switcher { spacing: 4px; }
-button { padding: 5px; border-radius: 6px; text-color: @dim; font: "Noto Sans 10"; cursor: pointer; }
+button { padding: 5px; text-color: @dim; font: "Noto Sans 10"; cursor: pointer; }
 button selected { background-color: @field; text-color: @accent; }
 
 error-message { padding: 16px; }
