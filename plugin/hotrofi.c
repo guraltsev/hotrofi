@@ -330,6 +330,9 @@ static char *display(const Mode *sw, unsigned int i, int *state, GList **attrs, 
     Entry *e = entry(d, i);
     Row *r = row(d, i);
     if (r && r->from) return mode_get_display_value(r->from, r->i, state, attrs, get_entry);
+#ifdef APPS
+    if (r && r->win) *state |= 2;                       /* rofi's "active": theme.rasi marks windows with it */
+#endif
     if (!get_entry) return NULL;
     if (e) return g_strdup(e->text);
     if (is_hidden_row(d, i)) return g_strdup_printf("Hidden (%u)", d->hidden->len);

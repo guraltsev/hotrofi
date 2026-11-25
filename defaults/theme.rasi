@@ -43,6 +43,11 @@ textbox { text-color: @accent; }
 /* The rows. lines: at most so many; fixed-height: true keeps the box as tall when there are fewer */
 listview { lines: 8; fixed-height: false; dynamic: true; scrollbar: false; spacing: 2px; }
 element { padding: 7px 12px; spacing: 12px; border-radius: 8px; children: [ element-icon, element-text ]; }
+/* Windows, in Apps, are "active" rows: a thin line on the left tells them from programs. Other rows have it
+   too, unseen, so that all line up. border: top right bottom left; 0px everywhere: no line.
+   Coloured titles as well:  element normal.active { text-color: @accent; } */
+element { border: 0px 0px 0px 3px; border-color: transparent; }
+element normal.active, element alternate.active, element selected.active { border-color: @accent; }
 element selected { background-color: @select; }
 element selected.normal, element selected.active, element selected.urgent { text-color: @fg; }
 element-icon { size: 24px; vertical-align: 0.5; }
