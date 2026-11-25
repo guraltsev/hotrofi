@@ -115,7 +115,7 @@ In `~/.config/hotrofi`, made from `defaults/` when missing. The comments inside 
 |-------------------------|-------------------------------------------------------------------------------|
 | `config.toml`           | the key, KRunner, tabs, keywords, folders, search engines, terminal           |
 | `config.rasi`           | rofi's own options: matching, sorting, keys inside the box                    |
-| `theme.rasi`, `colors/` | the look                                                                      |
+| `theme.rasi`, `colors/` | the look; `theme-dot.rasi` is another, with a dot for windows (`@theme` in `config.rasi`) |
 | `rules.toml`            | what is hidden or put last; written by the Shift+Enter menu                   |
 | `modules/`              | your own modules; one named like hotrofi's replaces it                         |
 

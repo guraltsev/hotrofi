@@ -73,4 +73,7 @@ configuration {
     kb-cancel: "Escape,Control+g,Control+bracketleft";
 }
 
+/* The look, a file in this folder:
+     "theme"       windows in Apps have a thin line on the left
+     "theme-dot"   a dot instead */
 @theme "theme"
