@@ -32,6 +32,8 @@ for p in fedora:fedora: ubuntu:debian:debian manjaro:arch:arch opensuse-tumblewe
     eq "detect $id" "$(HOTROFI_OS_RELEASE=$T/os ./hotrofi detect)" "$want"
 done
 
+. <(grep -E '^CALC_(TAG|COMMIT)=' hotrofi)
+has "license file: the rofi-calc we build" "$(cat THIRD-PARTY-LICENSES.md)" "$CALC_COMMIT"
 # sudo only after a yes
 fake rpm '[[ $2 != meson ]]'; fake sudo 'echo "sudo $*" >>"$LOG"; exit 1'; printf 'ID=fedora\n' > "$T/os"; : >"$LOG"
 out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install <<<n 2>&1)

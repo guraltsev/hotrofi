@@ -196,5 +196,7 @@ settings. Issues and pull requests are welcome; please run `tests/run` first.
 
 [MIT](LICENSE). Copyright (c) 2026 Gennady Uraltsev.
 
-rofi and rofi-calc (both MIT) are not part of this repository. hotrofi is an independent project, not affiliated
-with rofi or KDE.
+hotrofi builds on [rofi](https://github.com/davatorium/rofi) by Qball Cow (Dave Davenport) and Sean Pringle,
+[rofi-calc](https://github.com/svenstaro/rofi-calc) by Sven-Hendrik Haase, and
+[qalc](https://github.com/Qalculate/libqalculate). None of them is part of this repository; their licenses are in
+[THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md). hotrofi is an independent project, not affiliated with rofi or KDE.
