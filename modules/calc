@@ -1,0 +1,19 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: Calculator
+# ICON: accessories-calculator
+# KEY: =
+# LAUNCH: self
+# Live results (rofi-calc + qalc). Ctrl+Enter copies the result; Enter keeps it in the history,
+# Enter on a history row copies that one.
+# rofi-calc prints the choice and we copy it: its own -calc-command would pass results through a
+# double-quoted shell, which eats "$21.60".
+. "$HOTROFI_LIB"
+out=$("${ROFI[@]}" -show calc -modes calc -qalc-binary "$HOTROFI_REPO/bin/hotrofi-qalc" -no-show-match -no-sort -calc-command-history \
+           -hint-welcome "Ctrl+Enter copies the result" -hint-result "" -filter "${2-}")
+(( $? == 0 )) || exit
+[[ -n $out ]] || exit 0
+out=${out##* = }; out=${out##* ≈ }; out=${out#approx. }
+if [[ -n ${WAYLAND_DISPLAY-} ]] && command -v wl-copy >/dev/null; then printf %s "$out" | wl-copy
+else printf %s "$out" | xclip -selection clipboard; fi

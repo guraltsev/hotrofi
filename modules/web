@@ -1,0 +1,26 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: Web search
+# ICON: internet-web-browser
+# KEY: web
+# Pick an engine and type, or skip this: "g words" in the main box. Engines: config.toml.
+. "$HOTROFI_LIB"
+encode() {
+    local LC_ALL=C s=$1 i c
+    for (( i = 0; i < ${#s}; i++ )); do
+        c=${s:i:1}
+        case $c in [a-zA-Z0-9.~_-]) printf %s "$c" ;; *) printf '%%%02X' "$(( $(printf '%d' "'$c") & 255 ))" ;; esac
+    done
+}
+open() {
+    local url=${WEB_URL[$1]-}
+    [[ -n $url ]] && bg xdg-open "${url//'%s'/"$(encode "$2")"}"
+}
+if [[ ${1-} == --open ]]; then open "$2" "$3"; exit; fi
+case $RETV in
+    1)  opt prompt "${WEB_NAME[$INFO]}"; opt data "$INFO"; opt message "Type and press Enter"; say " "; exit ;;
+    2)  if [[ -n ${ROFI_DATA-} ]]; then open "$ROFI_DATA" "$1"; else open "$WEB_DEFAULT" "$1"; fi; exit ;;
+esac
+opt prompt Web
+for key in "${WEB_KEYS[@]}"; do row "${WEB_NAME[$key]}   ($key)" internet-web-browser "$key"; done

@@ -1,0 +1,14 @@
+# hotrofi: what to hide or put last (~/.config/hotrofi/rules.toml)
+#
+# Shift+Enter on a row in Apps or Windows writes this file. You can edit it too; it applies when saved.
+# hotrofi rewrites all of it when you use that menu: comments of your own are lost then, rules are not.
+#
+#   "hide"   not listed. Type "hidden" in the box to find it and get it back
+#   "last"   below everything else that matches what you type, however often you use it
+#
+# [programs]: programs and modules, by the name the box shows.
+# [windows]:  all windows of an app, by its ID as KDE knows it (the menu fills it in).
+
+[programs]
+
+[windows]

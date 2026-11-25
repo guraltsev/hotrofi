@@ -1,0 +1,19 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: Projects (git repositories)
+# ICON: folder-git
+# KEY: p
+# Enter opens the folder, Alt+1 a terminal there. Where to look: config.toml.
+. "$HOTROFI_LIB"
+case $RETV in
+    1)  bg xdg-open "$INFO"; exit ;;
+    10) cd "$INFO" && bg "$TERMINAL"; exit ;;
+esac
+opt prompt Projects; opt no-custom true; opt use-hot-keys true
+opt message "Enter opens the folder · Alt+1 a terminal"
+find "${PROJECT_DIRS[@]}" -maxdepth "$PROJECT_DEPTH" -type d \
+     \( -name .git -printf '%T@ %h\n' -prune -o -name 'node_modules' -prune -o -name '.?*' -prune \) 2>/dev/null |
+    sort -rn | cut -d' ' -f2- | while IFS= read -r d; do
+        row "${d##*/}   ${d/#"$HOME"/\~}" folder "$d"
+    done

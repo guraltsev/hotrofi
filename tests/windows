@@ -1,0 +1,46 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# The Windows tab against a stand-in for KWin whose windows carry big raw icons, as real ones do.
+cd "$(dirname "$0")/.." || exit 1
+[[ ${1-} == inside ]] || exec timeout 60 dbus-run-session -- "$PWD/tests/windows" inside
+exec /usr/bin/python3 - <<'P'
+import os, subprocess, sys, threading, time, types, importlib.machinery, importlib.util
+from gi.repository import Gio, GLib
+XML = """<node><interface name="org.kde.krunner1"><method name="Match"><arg type="s" direction="in"/><arg type="a(sssida{sv})" direction="out"/></method>
+<method name="Run"><arg type="s" direction="in"/><arg type="s" direction="in"/></method></interface></node>"""
+img = GLib.Variant("(iiibiiay)", (256, 256, 1024, True, 8, 4, bytes(256 * 256 * 4)))
+rows = [(f"0_{{u{i}}}", f"Window {i}", "", 100, 1.0, {"icon-data": img}) for i in range(15)] + [("1_{u0}", "close", "", 1, 1.0, {}), ("0_{u0}", "twice", "", 1, 1.0, {})]
+ran = []
+INFO = """<node><interface name="org.kde.KWin"><method name="getWindowInfo"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method></interface></node>"""
+asked = []
+def winfo(c, s, p, i, m, par, inv):
+    u = par.unpack()[0]; asked.append(u); b = lambda x: GLib.Variant("b", x); skip = u == "{u14}"
+    inv.return_value(GLib.Variant("(a{sv})", ({"desktopFile": GLib.Variant("s", "app." + u[1:-1]), "skipTaskbar": b(skip or u == "{u13}"), "skipSwitcher": b(skip)},)))
+def call(c, s, p, i, m, par, inv):
+    if m == "Match": inv.return_value(GLib.Variant("(a(sssida{sv}))", (rows,)))
+    else: ran.append(par.unpack()); inv.return_value(None)
+ctx = GLib.MainContext(); loop = GLib.MainLoop(ctx); ready = threading.Event()
+def serve():
+    ctx.push_thread_default()
+    b = Gio.DBusConnection.new_for_address_sync(os.environ["DBUS_SESSION_BUS_ADDRESS"], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    b.register_object("/WindowsRunner", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], call, None, None)
+    b.register_object("/KWin", Gio.DBusNodeInfo.new_for_xml(INFO).interfaces[0], winfo, None, None)
+    Gio.bus_own_name_on_connection(b, "org.kde.KWin", 0, lambda *a: ready.set(), None); loop.run()
+threading.Thread(target=serve, daemon=True).start(); ready.wait(5)
+src = open("bin/hotrofid").read().replace("\nDaemon().run()", "")
+ns = {"__name__": "d", "__file__": os.path.abspath("bin/hotrofid")}; exec(compile(src, "hotrofid", "exec"), ns)
+d = ns["Daemon"](); d.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+d.windows(); t = time.monotonic(); wins = d.windows(); ms = (time.monotonic() - t) * 1000
+d.conf = {"tabs": ["windows"]}; ns["cf"].gate = lambda c: "windows"; out = d.rows(); bad = 0
+def check(what, ok):
+    global bad
+    if not ok: bad += 1; print("FAIL", what)
+check("14 windows once, not the helper", len(wins) == 14 and out.count(b"info\x1f{u") == 14); check("no actions", b"close" not in out)
+mod = subprocess.run(["modules/windows"], capture_output=True, env={**os.environ, "ROFI_RETV": "0"}).stdout
+check("class", wins[3][3] == "app.u3"); check("each asked once", len(asked) == 30)         # 15 here, 15 in the module
+check("module lists the same", mod == out)
+subprocess.run(["modules/windows"], env={**os.environ, "ROFI_RETV": "1", "ROFI_INFO": "{u3}"}); check("activates", ran == [("0_{u3}", "")])
+print(f"15 windows with raw icons: {ms:.0f} ms"); check("fast", ms < 60)
+print("7 checks,", bad, "failed"); sys.exit(bool(bad))
+P

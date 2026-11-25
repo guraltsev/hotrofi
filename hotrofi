@@ -1,0 +1,243 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# hotrofi: a launcher. `hotrofi help` lists the commands.
+set -euo pipefail
+repo=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+conf_home=${XDG_CONFIG_HOME:-$HOME/.config}
+conf=$conf_home/hotrofi bin=$HOME/.local/bin
+plugins=$HOME/.local/lib/hotrofi
+unit=$conf_home/systemd/user/hotrofi.service
+export HOTROFI=$repo/hotrofi HOTROFI_LIB=$repo/lib/module.sh HOTROFI_REPO=$repo
+CALC_URL=https://github.com/svenstaro/rofi-calc.git
+CALC_TAG=v2.5.1
+CALC_COMMIT=10b5e69efa95148a0d85e1c6c62e67c8289ee50c
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'hotrofi: %s\n' "$*" >&2; exit 1; }
+
+usage() { cat <<'U'
+hotrofi open [MODULE [TEXT]]      open the box (or close it), or one module
+hotrofi list                      the modules and their keywords
+hotrofi new NAME                  start a module of your own
+hotrofi config                    where the settings are; creates missing files
+hotrofi doctor                    check everything, the settings too
+
+hotrofi install [--no-sudo]       packages, rofi-calc, settings, service, key
+        --no-sudo                never run sudo: print the command for you to run
+        --no-packages            do not look at packages at all
+hotrofi uninstall                 service, key, plugin and link away; settings and packages stay
+hotrofi build                     build the plugins again (after a rofi update)
+U
+}
+
+# --- packages ---
+detect() {
+    local os=${HOTROFI_OS_RELEASE:-/etc/os-release} id
+    [[ -r $os ]] || die "no $os: unknown system"
+    for id in $(. "$os"; echo "${ID-} ${ID_LIKE-}"); do
+        case $id in
+            fedora|rhel|centos)        echo fedora; return ;;
+            debian|ubuntu)             echo debian; return ;;
+            arch)                      echo arch; return ;;
+            opensuse*|suse)            echo suse; return ;;
+        esac
+    done
+    die "unsupported system (see $os): install rofi >= 2.0, qalc, wl-clipboard and rofi-calc yourself, then: hotrofi install --no-packages"
+}
+# Say what is missing, why root is needed and what exactly will run; run it only on a yes.
+ask_packages() {
+    local missing answer=
+    missing=$(bash "$1" --missing)
+    if [[ -z $missing ]]; then say "packages: all there ($2); no sudo needed"; return; fi
+    say "These packages are missing: $missing"
+    say ""
+    say ""
+    say "Installing them is the only step that needs root. Do it yourself:"
+    say "    sudo $(bash "$1" --command)"
+    say "and run hotrofi install again: it will not use sudo then."
+    say ""
+    (( use_sudo )) || { say "Nothing was changed."; exit 1; }
+    say "Or let it run $1 with sudo now: that does only the command above."
+    say "sudo asks for YOUR login password ($USER), not root's."
+    read -rp "Run it now with sudo? [y/N] " answer || true
+    case $answer in y|Y|yes) ;; *) say "Nothing was changed."; exit 1 ;; esac
+    sudo -p "[sudo] YOUR password ($USER), to install the packages above: " bash "$1" || die "the packages were not installed; nothing else was changed"
+    missing=$(bash "$1" --missing)
+    [[ -z $missing ]] || die "still missing: $missing; nothing else was changed"
+}
+# Can rofi load rofi-calc? (a system package, or the one built here)
+calc_ok() {
+    local out     # not "rofi | grep -q": grep stops early, rofi dies of SIGPIPE and pipefail calls it a failure
+    out=$(ROFI_PLUGIN_PATH=$plugins rofi -help 2>/dev/null | tr -d '\0') || true
+    [[ $out =~ [[:space:]]\+?calc\ \(external\) ]]
+}
+
+build_calc() {
+    local src=${XDG_CACHE_HOME:-$HOME/.cache}/hotrofi/rofi-calc
+    for c in git meson pkg-config cc; do command -v $c >/dev/null || die "cannot build rofi-calc: $c is missing"; done
+    pkg-config --exists rofi || die "cannot build rofi-calc: rofi's headers are missing (rofi-devel)"
+    say "Building rofi-calc $CALC_TAG"
+    rm -rf "$src"; mkdir -p "$(dirname "$src")"
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 "$CALC_URL" "$CALC_COMMIT"
+    git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    [[ $(git -C "$src" rev-parse HEAD) == "$CALC_COMMIT" ]] ||
+        die "rofi-calc $CALC_TAG is not the commit this repo expects; not building it"
+    meson setup -Dbuildtype=release "$src/build" "$src" >"$src.log" 2>&1 && meson compile -C "$src/build" >>"$src.log" 2>&1 ||
+        { tail -20 "$src.log" >&2; die "the build failed; full log: $src.log"; }
+    install -D -m 755 "$src/build/src/libcalc.so" "$plugins/libcalc.so"
+    calc_ok || die "built, but rofi does not load $plugins/libcalc.so (try: ROFI_PLUGIN_PATH=$plugins rofi -help)"
+    say "rofi-calc works"
+}
+
+plugin_ok() { "$repo/bin/hotrofi_conf.py" plugin; }
+build_plugin() {
+    for c in pkg-config cc; do command -v $c >/dev/null || die "cannot build the list plugin: $c is missing"; done
+    pkg-config --exists rofi gio-2.0 cairo || die "cannot build the list plugin: headers are missing (rofi-devel, glib2-devel, cairo-devel)"
+    say "Building the list plugin"
+    mkdir -p "$plugins"
+    local m
+    for m in apps windows; do
+        cc -O2 -Wall -shared -fPIC $([[ $m == windows ]] || echo -DAPPS) -o "$plugins/.libhotrofi-$m.so" "$repo/plugin/hotrofi.c" \
+            $(pkg-config --cflags --libs rofi gio-2.0 gmodule-2.0 cairo) || die "the build failed"
+        mv "$plugins/.libhotrofi-$m.so" "$plugins/libhotrofi-$m.so"
+    done
+    rm -f "$plugins/libhotrofi.so"
+    plugin_ok || die "built, but rofi does not load $plugins/libhotrofi-*.so (try: ROFI_PLUGIN_PATH=$plugins rofi -help)"
+}
+
+# --- links ---
+link() {   # link TARGET AT: back up whatever else is there
+    if [[ $(readlink "$2" 2>/dev/null) == "$1" ]]; then return; fi
+    mkdir -p "$(dirname "$2")"
+    if [[ -e $2 || -L $2 ]]; then
+        local b; b=$2.bak-$(date +%Y%m%d-%H%M%S)
+        mv "$2" "$b"; say "kept your old $2 as $b"
+    fi
+    ln -s "$1" "$2"
+}
+unlink_ours() { if [[ $(readlink "$2" 2>/dev/null) == "$1" ]]; then rm "$2"; say "removed $2"; fi; }
+
+# --- KDE: the key, KRunner ---
+kde_running() { busctl --user status org.kde.kglobalaccel >/dev/null 2>&1; }
+apply() {
+    if kde_running; then "$repo/system/kde-key" apply --force
+    else say "KDE Plasma is not running here: the key is set at your next Plasma login, or bind \"hotrofi open\" to one yourself."; fi
+}
+
+# --- the service ---
+start_service() {
+    if [[ ! -d /run/systemd/system ]]; then say "no systemd here: start \"hotrofi daemon\" with your desktop"; return; fi
+    link "$repo/system/hotrofi.service" "$unit"
+    systemctl --user daemon-reload
+    systemctl --user enable -q hotrofi.service
+    systemctl --user restart hotrofi.service
+}
+stop_service() {
+    if [[ -L $unit ]]; then systemctl --user disable -q --now hotrofi.service || true; rm -f "$unit"; systemctl --user daemon-reload; fi
+}
+
+cmd_install() {
+    local packages=1 use_sudo=1 sys script
+    while (( $# )); do
+        case $1 in
+            --no-packages) packages=0 ;;
+            --no-sudo) use_sudo=0 ;;
+            *) die "unknown option $1 (the key and all else: $conf/config.toml)" ;;
+        esac; shift
+    done
+    (( EUID )) || die "run it as yourself; it asks for sudo when needed"
+    if (( packages )); then
+        sys=$(detect); script=$repo/system/$sys.sh
+        ask_packages "$script" "$sys"
+    fi
+    command -v rofi >/dev/null || die "rofi is not installed"
+    "$repo/bin/hotrofi_conf.py" files
+    "$repo/bin/hotrofi_conf.py" check || die "correct that, then run it again"
+    link "$repo/hotrofi" "$bin/hotrofi"
+    if calc_ok; then say "rofi-calc: already there"; else build_calc; fi
+    if plugin_ok && [[ $plugins/libhotrofi-apps.so -nt $repo/plugin/hotrofi.c ]]; then say "list plugin: already there"; else build_plugin; fi
+    apply
+    start_service
+    say "Done. Try it now: hotrofi open. Settings: $conf/config.toml"
+}
+
+cmd_uninstall() {
+    stop_service
+    if kde_running; then "$repo/system/kde-key" undo
+    else say "note: run uninstall in a Plasma session to give the key and KRunner back"; fi
+    unlink_ours "$repo/hotrofi" "$bin/hotrofi"
+    rm -f "$plugins/libcalc.so" "$plugins"/libhotrofi-*.so
+    say "Your settings ($conf) and the packages stay."
+}
+
+cmd_doctor() {
+    local bad=0 v
+    check() { if "${@:2}" >/dev/null 2>&1; then say "ok    $1"; else say "FAIL  $1"; bad=1; fi; }
+    has() { command -v "$1"; }
+    opt() { if has "$2" >/dev/null; then say "ok    $1"; else say "-     $1: $2 is not installed"; fi; }
+    check "rofi installed" has rofi
+    if has rofi >/dev/null; then
+        v=$(rofi -v 2>/dev/null | grep -oE '[0-9]+\.[0-9.]+' | head -1)
+        check "rofi $v is 2.0 or newer (Wayland)" test "${v%%.*}" -ge 2
+        rasi_ok() { local e; e=$(rofi -config "$conf/config.rasi" -dump-theme 2>&1 >/dev/null); [[ -z $e ]]; }
+        check "config.rasi and theme.rasi (else: rofi -config $conf/config.rasi -dump-theme)" rasi_ok
+    fi
+    if v=$("$repo/bin/hotrofi_conf.py" check 2>&1); then say "ok    config.toml"; else say "FAIL  $v"; bad=1; fi
+    check "hotrofi in PATH" has hotrofi
+    check "hotrofid runs (log: journalctl --user -u hotrofi)" systemctl --user is-active hotrofi.service
+    check "python3-gobject (hotrofid)" /usr/bin/python3 -c "from gi.repository import Gio"
+    check "qalc (calculator)" has qalc
+    check "rofi-calc loads (else: hotrofi build)" calc_ok
+    check "list plugin loads (else: hotrofi build)" plugin_ok
+    check "KWin answers (windows)" busctl --user call org.kde.KWin /WindowsRunner org.kde.krunner1 Match s ""
+    key_ok() { [[ -z $("$repo/bin/hotrofi_conf.py" get key) ]] || busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel shortcutKeys as 4 hotrofi open Hotrofi "Open hotrofi" | grep -v "^a(ai) 0"; }
+    check "KDE has the key (else: hotrofi install)" key_ok
+    opt "wl-copy (calculator: copy)" wl-copy
+    opt "plocate (files)" plocate
+    opt "kcmshell6 (settings)" kcmshell6
+    return $bad
+}
+
+cmd_list() {
+    . "$HOTROFI_LIB"
+    one() { printf '%-10s %-6s %s\n' "$name" "$keyword" "$desc"; }
+    each_module one
+}
+cmd_new() {
+    local n=${1-}
+    [[ $n =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "give a name: lowercase letters, digits, - and _"
+    local f=$conf/modules/$n
+    [[ ! -e $f ]] || die "$f exists already"
+    mkdir -p "$conf/modules"
+    cat > "$f" <<M
+#!/bin/bash
+# DESC: $n
+# ICON: applications-other
+# KEY: $n
+. "\$HOTROFI_LIB"
+if [[ \$RETV == 1 ]]; then bg notify-send "you chose \$INFO"; exit; fi
+opt prompt "$n"
+row "First"  starred      first
+row "Second" folder       second
+M
+    chmod +x "$f"
+    say "$f: edit it; try it with: hotrofi open $n"
+}
+
+case ${1-help} in
+    open)      shift; exec "$repo/bin/hotrofi-open" "$@" ;;
+    daemon)    exec "$repo/bin/hotrofid" ;;
+    install)   shift; cmd_install "$@" ;;
+    uninstall) cmd_uninstall ;;
+    build)     build_calc; build_plugin ;;
+    config)    "$repo/bin/hotrofi_conf.py" files; say "$conf/config.toml   what hotrofi does"
+               say "$conf/config.rasi   rofi's options"; say "$conf/theme.rasi    the look"; say "$conf/rules.toml   what is hidden or put last" ;;
+    doctor)    cmd_doctor ;;
+    list)      cmd_list ;;
+    new)       cmd_new "${2-}" ;;
+    detect)    detect ;;
+    help|-h|--help) usage ;;
+    *)         usage >&2; exit 2 ;;
+esac

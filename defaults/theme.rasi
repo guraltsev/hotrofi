@@ -1,0 +1,57 @@
+/* hotrofi: the look (~/.config/hotrofi/theme.rasi)
+ *
+ * "man rofi-theme" explains everything that can be set; "rofi-theme-selector" shows ready-made themes.
+ * Saved changes apply at the next opening. The box is made of nested parts:
+ *
+ *     window
+ *       mainbox
+ *         inputbar       prompt (the name of the tab), entry (what you type)
+ *         message        hints of some tabs ("Enter opens ...")
+ *         listview       element: element-icon, element-text
+ *         mode-switcher  the tabs: button
+ *
+ * Sizes: px, em (letter height), % (of the screen). Colours: #rrggbb or #rrggbbaa (aa: opacity).
+ */
+
+/* The colours @bg, @fg, ... used below: "colors/dark", "colors/light", or your own file */
+@import "colors/dark"
+
+/* Everything, unless set otherwise: font and size first */
+* { font: "Noto Sans 12"; background-color: transparent; text-color: @fg; }
+
+/* The box: width, place (location and anchor: north, center, south, ...; y-offset: from there) */
+window {
+    width: 720px; location: north; anchor: north; y-offset: 18%;
+    background-color: @bg; border: 1px; border-color: @edge; border-radius: 12px;
+}
+
+/* The order of the parts: e.g. mode-switcher before listview puts the tabs on top */
+mainbox { children: [ inputbar, message, listview, mode-switcher ]; padding: 10px; spacing: 8px; }
+
+/* The line you type in */
+inputbar {
+    children: [ prompt, entry ]; spacing: 8px; padding: 10px 12px;
+    background-color: @field; border-radius: 8px;
+}
+prompt { text-color: @accent; }
+entry { placeholder: "Type…"; placeholder-color: @dim; cursor-color: @accent; }
+
+/* Hints */
+message { padding: 4px 12px; }
+textbox { text-color: @accent; }
+
+/* The rows. lines: at most so many; fixed-height: true keeps the box as tall when there are fewer */
+listview { lines: 8; fixed-height: false; dynamic: true; scrollbar: false; spacing: 2px; }
+element { padding: 7px 12px; spacing: 12px; border-radius: 8px; children: [ element-icon, element-text ]; }
+element selected { background-color: @select; }
+element selected.normal, element selected.active, element selected.urgent { text-color: @fg; }
+element-icon { size: 24px; vertical-align: 0.5; }
+/* highlight: the letters that match: bold, underline, italic, or none */
+element-text { vertical-align: 0.5; text-color: inherit; highlight: bold; }
+
+/* The tabs */
+mode-switcher { spacing: 4px; }
+button { padding: 5px; border-radius: 6px; text-color: @dim; font: "Noto Sans 10"; cursor: pointer; }
+button selected { background-color: @field; text-color: @accent; }
+
+error-message { padding: 16px; }

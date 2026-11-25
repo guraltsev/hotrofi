@@ -1,0 +1,347 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+"""hotrofid: keep one loaded, invisible rofi waiting, and show it when the key is pressed.
+
+rofi has no such mode. But it loads its modes one after the other, then draws. One of them, the gate
+(bin/hotrofi-tab), does not answer until we write its list to its pipe, when the key is pressed. Just before
+that we write the open windows to rows/windows, for plugin/hotrofi.c. When that rofi closes, the next one
+is loaded. Without the plugin, Windows is the gate, and what comes after it reads prepared lists (rows/).
+
+The key comes from KWin over D-Bus, with no program started in between. SIGUSR1 does the same.
+"""
+import errno, os, signal, subprocess, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import hotrofi_conf as cf
+import hotrofi_windows
+from gi.repository import Gio, GLib
+
+try:
+    from gi.repository import GLibUnix
+    on_signal = GLibUnix.signal_add
+except (ImportError, AttributeError):
+    on_signal = GLib.unix_signal_add
+
+RUN, ROWS = cf.RUN, os.path.join(cf.RUN, "rows")
+WINDOWS = os.path.join(ROWS, "windows")
+GATE, PID, OWN = (os.path.join(RUN, n) for n in ("gate", "rofi.pid", "hotrofid.pid"))
+OTHER = os.path.join(GLib.get_user_runtime_dir(), "rofi.pid")      # rofis that modules start
+ACTION = ["hotrofi", "open", "Hotrofi", "Open hotrofi"]            # also in system/kde-key
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+class Daemon:
+    def __init__(self):
+        self.rofi = None            # Popen
+        self.shown = 0.0            # when it was shown; 0 = waiting invisibly
+        self.want = False           # show it as soon as it is loaded
+        self.closing = False        # we told it to close
+        self.retry = self.stale = self.respawn = 0   # timers
+        self.failures = 0
+        self.dirty = False          # config.toml may have changed
+        self.filling = {}           # module: the process that makes its list
+        self.again = set()          # ... and those to make once more after that
+        self.env = cf.environ()
+
+    # --- settings ---
+    def settings(self):
+        """Read config.toml. With a mistake in it: keep what we had, and say so."""
+        try:
+            for f in cf.files():
+                log("created", f)
+            self.conf = cf.load()
+            rules = cf.rules()
+            with open(ROWS + "/.rules", "w") as f:
+                f.write("".join(f"{s}\x1f{n}\x1f{v}\n" for s in rules for n, v in rules[s].items()))
+            os.replace(ROWS + "/.rules", ROWS + "/rules")
+        except (cf.Bad, OSError) as e:
+            self.tell(str(e))
+            if not hasattr(self, "conf"):
+                with open(cf.DEFAULTS + "/config.toml", "rb") as f:
+                    self.conf = cf.tomllib.load(f)
+            return False
+        return True
+
+    @staticmethod
+    def tell(text):
+        log(text)
+        try:
+            subprocess.Popen(["notify-send", "-a", "hotrofi", "hotrofi", text], start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+    def changed(self):
+        """config.toml may be different: the key and KRunner with it."""
+        if self.settings():
+            self.apply()
+
+    def apply(self):
+        """system/kde-key does something only if key or krunner are not what it did last."""
+        if not self.kde:
+            return
+        p = subprocess.Popen([cf.REPO + "/system/kde-key", "apply"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env)
+        def done(pid, status):
+            out = p.stdout.read().strip()
+            p.stdout.close()
+            if status:
+                self.tell(out or "the key could not be set")
+            elif out:
+                log(out)
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, done)
+
+    # --- the lists of the tabs after the gate ---
+    def fill(self, names=None):
+        gate = cf.gate(self.conf)
+        mine = {gate, *self.conf["tabs"]} - {"apps", "windows", "none"}
+        if gate != "windows":
+            mine = {gate}                               # the others load before the key, by themselves
+        for m in names or mine:
+            if m in self.filling:
+                self.again.add(m)
+                continue
+            f = cf.module(m)
+            if not f:
+                continue
+            with open(f"{ROWS}/.{m}", "wb") as out:
+                try:
+                    p = subprocess.Popen([f], stdin=subprocess.DEVNULL, stdout=out, env={**self.env, "ROFI_RETV": "0"})
+                except OSError as e:
+                    log(f, e)
+                    continue
+            self.filling[m] = p
+            GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, self.filled, m)
+
+    def filled(self, pid, status, m):
+        del self.filling[m]
+        if not status:
+            os.replace(f"{ROWS}/.{m}", f"{ROWS}/{m}")
+        if m in self.again:
+            self.again.discard(m)
+            self.fill([m])
+
+    def rows(self):
+        """What the gate gets: windows as they are now, or a prepared list."""
+        g = cf.gate(self.conf)
+        if g == "windows":
+            return ("\0prompt\x1fWindows\n\0no-custom\x1ftrue\n" + "".join(
+                f"{t}\0icon\x1f{i or 'application-x-executable'}\x1finfo\x1f{u}\x1fmeta\x1f{i} {c}\n" for t, i, u, c in self.windows())).encode()
+        try:
+            with open(f"{ROWS}/{g}", "rb") as f:
+                return f.read()
+        except OSError:
+            f = cf.module(g)
+            return subprocess.run([f], stdin=subprocess.DEVNULL, capture_output=True, env={**self.env, "ROFI_RETV": "0"}).stdout if f else b""
+
+    # --- the waiting rofi ---
+    def load(self):
+        self.respawn = 0
+        if os.path.exists(GATE):
+            os.unlink(GATE)
+        os.mkfifo(GATE, 0o600)
+        if os.path.exists(WINDOWS):
+            os.unlink(WINDOWS)
+        self.shown, self.closing = 0.0, False
+        self.rofi = subprocess.Popen([*cf.rofi(self.conf), "-pid", PID], env={**cf.environ(self.conf), "HOTROFI_GATE": cf.gate(self.conf)},
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+        self.fill()
+        GLib.timeout_add(300, self.prime)
+        GLib.child_watch_add(GLib.PRIORITY_HIGH, self.rofi.pid, self.closed, self.rofi)
+        if self.want:
+            self.poll_gate()
+        return GLib.SOURCE_REMOVE
+
+    def closed(self, pid, status, proc):
+        if proc is not self.rofi:                                   # one we discarded
+            return
+        now = time.monotonic()
+        # shown but gone at once: its screen had changed while it waited. Show the next one instead.
+        if self.shown and not self.closing and os.waitstatus_to_exitcode(status) not in (0, 1) and now - self.shown < 0.3 and not self.failures:
+            self.want = True
+            self.failures = 1
+        elif self.shown:
+            self.failures = 0
+        else:
+            self.failures += 1
+            log(f"rofi ended while waiting (status {status})")
+            self.kill_group(pid)                                     # the gate's reader
+        self.rofi = None
+        delay = min(30000, 250 * 2 ** self.failures) if self.failures > 1 else 0
+        self.respawn = GLib.timeout_add(delay, self.load) if delay else (self.load(), 0)[1]
+
+    def discard(self):
+        """Drop a waiting rofi. Nothing was started from it, so its whole process group can go."""
+        p, self.rofi = self.rofi, None
+        if p:
+            self.kill_group(p.pid)
+
+    @staticmethod
+    def kill_group(pid):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def open_gate(self):
+        """Let it draw. False while it is still loading: nobody is reading the pipe yet."""
+        try:
+            fd = os.open(GATE, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            if e.errno in (errno.ENXIO, errno.ENOENT):
+                return False
+            raise
+        if cf.plugin():
+            with open(WINDOWS + ".new", "w") as f:
+                f.write("".join(f"{t}\x1f{i}\x1f{u}\x1f{c}\n" for t, i, u, c in self.windows()))
+            os.replace(WINDOWS + ".new", WINDOWS)
+        with os.fdopen(fd, "wb") as f:
+            os.set_blocking(fd, True)
+            f.write(self.rows())
+        self.shown, self.want = time.monotonic(), False
+        return True
+
+    def windows(self):
+        try:
+            return hotrofi_windows.windows(self.bus, 150)
+        except GLib.Error:
+            log("KWin did not list its windows")
+            return []
+
+    def prime(self):
+        """Ask KWin about new windows now, not when the key is pressed."""
+        if self.kde:
+            self.windows()
+        return GLib.SOURCE_REMOVE
+
+    def poll_gate(self):
+        if not self.retry:
+            self.retry = GLib.timeout_add(4, self.try_open)
+
+    def try_open(self):
+        if self.want and not self.shown and not self.open_gate():
+            return GLib.SOURCE_CONTINUE
+        self.retry = 0
+        return GLib.SOURCE_REMOVE
+
+    def toggle(self, *_):
+        if self.close_other():
+            return GLib.SOURCE_CONTINUE
+        if self.rofi and self.shown:
+            if self.closing:                                        # pressed again before it was gone
+                self.want = not self.want
+            else:
+                self.closing = True
+                self.rofi.terminate()
+        elif self.want:
+            self.want = False
+        else:
+            self.want = True
+            if not self.rofi and self.respawn:                      # failing: try now
+                GLib.source_remove(self.respawn)
+                self.load()
+            if not self.open_gate():
+                self.poll_gate()
+        return GLib.SOURCE_CONTINUE
+
+    def close_other(self):
+        """A module's rofi (calculator, ...) is open: the key closes it."""
+        try:
+            with open(OTHER) as f:
+                pid = int(f.read())
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip() != "rofi":
+                    return False
+            os.kill(pid, signal.SIGTERM)
+            return True
+        except (OSError, ValueError):
+            return False
+
+    # --- when the waiting rofi is out of date ---
+    def reload_soon(self, why):
+        if self.stale:
+            GLib.source_remove(self.stale)
+        self.dirty |= why == "settings changed"
+        self.stale = GLib.timeout_add(1500, self.reload, why)
+
+    def reload(self, why):
+        self.stale = 0
+        if self.dirty:
+            self.dirty = False
+            self.changed()
+        if self.rofi and not self.shown and not self.want:
+            log("reload:", why)
+            self.discard()
+            self.load()
+        return GLib.SOURCE_REMOVE                                    # a shown one is replaced when it closes
+
+    def watch(self):
+        self.monitors = []
+        data = [GLib.get_user_data_dir(), *GLib.get_system_data_dirs(), os.path.expanduser("~/.local/share/flatpak/exports/share"),
+                "/var/lib/flatpak/exports/share"]
+        for path, why in [(d + "/applications", "programs changed") for d in dict.fromkeys(data)] + \
+                [(cf.CONF, "settings changed"), (cf.CONF + "/colors", "colors changed"), (cf.CONF + "/modules", "modules changed"),
+                 (cf.REPO + "/modules", "modules changed"), (os.path.join(GLib.get_user_config_dir(), "kwinoutputconfig.json"), "screens changed"),
+                 (os.path.join(GLib.get_user_data_dir(), "recently-used.xbel"), "recent files")]:
+            m = Gio.File.new_for_path(path).monitor(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            m.connect("changed", lambda mon, f, o, ev, why=why: ev != Gio.FileMonitorEvent.ATTRIBUTE_CHANGED and
+                      self.reload_soon(why))
+            self.monitors.append(m)
+        try:
+            system = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+            self.system = system
+            system.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep", None, None, 0,
+                                    lambda *a: a[5].unpack()[0] or self.reload_soon("woke up"))
+        except GLib.Error as e:
+            log("no system bus:", e.message)
+
+    # --- the key ---
+    def key(self):
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.bus.signal_subscribe("org.kde.kglobalaccel", "org.kde.kglobalaccel.Component", "globalShortcutPressed",
+                                  "/component/hotrofi", None, 0,
+                                  lambda *a: a[5].unpack()[:2] == ("hotrofi", "open") and self.toggle())
+        Gio.bus_watch_name_on_connection(self.bus, "org.kde.kglobalaccel", 0, self.claim, None)
+
+    def claim(self, *_):
+        """Tell KDE we are there; it keeps the key that was saved (flag 2: present, use the saved key)."""
+        def call(method, v):
+            return self.bus.call_sync("org.kde.kglobalaccel", "/kglobalaccel", "org.kde.KGlobalAccel", method, v, None, 0, 5000, None)
+        try:
+            call("doRegister", GLib.Variant("(as)", (ACTION,)))
+            r = call("setShortcutKeys", GLib.Variant("(asa(ai)u)", (ACTION, [], 2))).unpack()[0]
+            log("key:", r or "none")
+            self.kde = True
+            self.apply()
+        except GLib.Error as e:
+            log("KDE's shortcut service:", e.message)
+
+    def quit(self, *_):
+        if self.rofi and not self.shown:
+            self.discard()
+        for f in (GATE, OWN):
+            if os.path.exists(f):
+                os.unlink(f)
+        self.loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    def run(self):
+        os.makedirs(ROWS, mode=0o700, exist_ok=True)
+        with open(OWN, "w") as f:
+            f.write(str(os.getpid()))
+        self.loop = GLib.MainLoop()
+        on_signal(GLib.PRIORITY_HIGH, signal.SIGUSR1, self.toggle)
+        for s in (signal.SIGTERM, signal.SIGINT):
+            on_signal(GLib.PRIORITY_HIGH, s, self.quit)
+        self.kde = False
+        self.settings()
+        self.key()
+        self.load()
+        self.watch()
+        self.loop.run()
+
+
+Daemon().run()

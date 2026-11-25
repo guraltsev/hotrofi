@@ -1,0 +1,9 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# HIDDEN: the modules, as rows at the end of Apps.
+. "$HOTROFI_LIB"
+if [[ $RETV == 1 ]]; then bg "$HOTROFI" open --next "$INFO"; exit; fi
+[[ $RETV == 0 && $SHOW_MODULES == 1 ]] || exit 0
+one() { [[ -z $desc ]] || row "$desc" "$icon" "$name" "$name $keyword"; }
+each_module one

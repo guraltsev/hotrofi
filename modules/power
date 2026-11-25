@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: Power: lock, sleep, log out, restart, shut down
+# ICON: system-shutdown
+# KEY: pw
+. "$HOTROFI_LIB"
+shutdown_kde() { busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown "$1"; }
+ask() { opt prompt "$1?"; opt no-custom true; row "No" dialog-cancel no; row "Yes, $1" dialog-ok "do-$2"; }
+if [[ $RETV == 1 ]]; then
+    case $INFO in
+        lock)        bg loginctl lock-session ;;
+        sleep)       bg systemctl suspend ;;
+        logout)      ask "log out" logout ;;
+        restart)     ask "restart" restart ;;
+        off)         ask "shut down" off ;;
+        do-logout)   shutdown_kde logout >/dev/null ;;
+        do-restart)  shutdown_kde logoutAndReboot >/dev/null ;;
+        do-off)      shutdown_kde logoutAndShutdown >/dev/null ;;
+    esac
+    exit
+fi
+opt prompt Power; opt no-custom true
+row Lock system-lock-screen lock
+row Sleep system-suspend sleep
+row "Log out" system-log-out logout
+row Restart system-reboot restart
+row "Shut down" system-shutdown off

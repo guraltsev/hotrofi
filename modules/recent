@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: Recent files
+# ICON: document-open-recent
+# KEY: r
+import os, subprocess, sys, urllib.parse
+import xml.etree.ElementTree as ET
+if os.environ.get("ROFI_RETV") == "1":
+    subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=app.slice", "--", "xdg-open", os.environ["ROFI_INFO"]], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sys.exit()
+print("\0prompt\x1fRecent\n\0no-custom\x1ftrue")
+data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+try:
+    marks = ET.parse(os.path.join(data, "recently-used.xbel")).getroot().findall("bookmark")
+except (OSError, ET.ParseError):
+    marks = []
+marks.sort(key=lambda b: b.get("visited") or b.get("modified") or "", reverse=True)
+rows = int(subprocess.run(["bash", "-c", '. "$HOTROFI_LIB"; echo $RECENT_ROWS'], capture_output=True, text=True).stdout)
+home, n = os.path.expanduser("~"), 0
+for b in marks:
+    u = urllib.parse.urlsplit(b.get("href", ""))
+    p = urllib.parse.unquote(u.path)
+    if u.scheme != "file" or "\n" in p or not os.path.exists(p):
+        continue
+    d = os.path.dirname(p)
+    d = "~" + d[len(home):] if d == home or d.startswith(home + "/") else d
+    print(f"{os.path.basename(p)}   {d}\0icon\x1ftext-x-generic\x1finfo\x1f{p}")
+    n += 1
+    if n >= rows:
+        break
+if not n:
+    print("No recent files\0nonselectable\x1ftrue")

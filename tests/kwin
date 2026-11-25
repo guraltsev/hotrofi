@@ -1,0 +1,73 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# The key, against a real KWin without a screen, in its own session bus and home.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+if [[ ${1-} != inside ]]; then exec timeout 150 dbus-run-session -- "$PWD/tests/kwin" inside 2> >(grep -v dbus-daemon >&2); fi
+T=$(mktemp -d -p "${XDG_RUNTIME_DIR:-/tmp}" rkXXX)
+export XDG_RUNTIME_DIR=$T/r HOME=$T/h XDG_CONFIG_HOME=$T/h/.config XDG_DATA_HOME=$T/h/.local/share \
+       XDG_STATE_HOME=$T/h/.local/state XDG_CACHE_HOME=$T/h/.cache XDG_CURRENT_DESKTOP=KDE
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"; mkdir -p "$XDG_CONFIG_HOME" "$HOME/.local/lib/hotrofi" "$T/bin"
+printf '#!/bin/bash\n[[ $1 == -help ]] && echo "  calc (external) hotrofi-windows hotrofi-apps"; echo "$*" >> %s/rofi.log\n' "$T" > "$T/bin/rofi"; chmod +x "$T/bin/rofi"
+printf '#!/bin/bash\necho "$*" >> %s/sc\n' $T > $T/bin/systemctl; chmod +x $T/bin/systemctl
+export PATH=$T/bin:$HOME/.local/bin:$PATH; unset DISPLAY WAYLAND_DISPLAY
+kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.krunner.desktop --key _launch $'Meta\tAlt+Space\tAlt+F2\tSearch'
+start() { kwin_wayland --virtual --socket "wl-t$1" >"$T/kwin.log" 2>&1 & K=$!
+    for _ in {1..50}; do busctl --user status org.kde.kglobalaccel >/dev/null 2>&1 && break; sleep 0.2; done; sleep 1; }
+n=0 bad=0
+eq() { n=$((n+1)); [[ $2 == "$3" ]] || { bad=$((bad+1)); printf 'FAIL %s\n  got:  %s\n  want: %s\n' "$1" "$2" "$3"; }; }
+who() { busctl --user --json=short call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel getGlobalShortcutsByKey i "$1" |
+        python3 -c 'import json,sys; print(*[s[2] for s in json.load(sys.stdin)["data"][0]])'; }
+META=16777250 ALTSPACE=134217760 METASPACE=268435488
+start 1
+eq "before" "$(who $META)" org.kde.krunner.desktop
+./hotrofi install --no-packages; eq install $? 0
+eq "Meta is ours" "$(who $META)" hotrofi
+eq "saved" "$(kreadconfig6 --file kglobalshortcutsrc --group hotrofi --key open)" "Meta,none,Open hotrofi"
+eq "KRunner off: no Alt+Space" "$(who $ALTSPACE)" ""
+eq "masked" "$(grep -c "mask plasma-krunner" "$T/sc")" 1
+./hotrofi install --no-packages >/dev/null; eq "again" "$(who $META)" hotrofi
+mkdir -p "$XDG_DATA_HOME/applications"
+# the daemon, with the real rofi
+rm "$T/bin/rofi"; L=$T/daemon.log
+WAYLAND_DISPLAY=wl-t1 WAYLAND_DEBUG=1 stdbuf -oL "$HOME/.local/bin/hotrofi" daemon >"$L" 2>&1 & DP=$!
+press() { busctl --user call org.kde.kglobalaccel /component/hotrofi org.kde.kglobalaccel.Component invokeShortcut s open; }
+drawn() { grep -c 'attach(wl_buffer' "$L"; }
+waiting() { pgrep -P "$DP" -x rofi | head -1; }
+sleep 2; eq "loaded, not drawn" "$(drawn)" 0; r1=$(waiting); eq "one rofi waits" "$([[ -n $r1 ]]; echo $?)" 0
+echo "waiting rofi: $(awk '/^Pss:/{print int($2/1024)" MB"}' /proc/$r1/smaps_rollup), daemon: $(awk '/^Pss:/{print int($2/1024)" MB"}' /proc/$DP/smaps_rollup)"
+press; sleep 0.5; eq "press shows it" "$(( $(drawn) > 0 ))" 1; eq "the same one" "$(waiting)" "$r1"
+press; sleep 1.5; r2=$(waiting); eq "press again: closed, next one waits" "$([[ -n $r2 && $r2 != "$r1" ]]; echo $?)" 0
+d=$(drawn); sleep 1; eq "next one is hidden" "$(drawn)" "$d"
+hotrofi open; sleep 0.5; eq "open shows it" "$(( $(drawn) > d ))" 1; kill $r2; sleep 1.5
+r3=$(waiting); kill -9 $r3; sleep 1.5; r4=$(waiting); eq "killed while waiting: another" "$([[ -n $r4 && $r4 != "$r3" ]]; echo $?)" 0
+touch "$XDG_DATA_HOME/applications/x.desktop"; sleep 3.5
+r5=$(waiting); eq "new program: reloaded" "$([[ -n $r5 && $r5 != "$r4" ]]; echo $?)" 0
+for i in 1 2 3 4 5; do d=$(drawn); press; a=${EPOCHREALTIME/./}; for _ in {1..300}; do (( $(drawn) > d )) && break; done; b=${EPOCHREALTIME/./}; times+=" $(( (b-a)/1000 ))"; press; sleep 1.5; done
+echo "ms from the key to drawn, polling included:$times"
+d=$(drawn); press; sleep 0.4; press; press; sleep 1.5; eq "close and reopen at once" "$(( $(drawn) > d + 1 ))" 1; press; sleep 1
+WAYLAND_DISPLAY=wl-t1 hotrofi open ssh & sleep 1.5; press; sleep 0.7; eq "key closes a module" "$(pgrep -f -- '-show ssh' -P $! >/dev/null; kill -0 $! 2>/dev/null && echo open)" ""
+kill $DP; sleep 1
+# what the Windows tab gets, with a rofi that only reads it
+printf '#!/bin/bash\n[[ $1 == -help ]] && { echo hotrofi-windows hotrofi-apps; exit; }; cat "$XDG_RUNTIME_DIR/hotrofi/gate" > %s/rows; sleep 1\n' "$T" > "$T/bin/rofi"; chmod +x "$T/bin/rofi"
+WAYLAND_DISPLAY=wl-t1 konsole --separate >/dev/null 2>&1 & KP=$!
+"$HOME/.local/bin/hotrofi" daemon >>"$L" 2>&1 & DP=$!
+sleep 4; press; sleep 0.6; eq "windows: konsole" "$(tr '\037' '~' <"$XDG_RUNTIME_DIR/hotrofi/rows/windows" | grep -c 'Konsole~utilities-terminal~{.*}~org.kde.konsole')" 1
+kill $KP $DP; sleep 1; eq "stop leaves nothing" "$(pgrep -P $DP; ls "$XDG_RUNTIME_DIR/hotrofi" | grep -vE "rofi.pid|rows|settings.sh")" ""
+printf '#!/bin/bash\n[[ $1 == -help ]] && echo "  calc (external) hotrofi-windows hotrofi-apps"\n' > "$T/bin/rofi"; chmod +x "$T/bin/rofi"
+sleep 2; kill $K; wait $K 2>/dev/null; start 2
+eq "after a new login" "$(who $META)" hotrofi
+eq "still off after a new login" "$(who $ALTSPACE)" ""
+# settings, live
+C=$XDG_CONFIG_HOME/hotrofi/config.toml
+"$HOME/.local/bin/hotrofi" daemon >>"$L" 2>&1 & DP=$!; sleep 2
+set_() { sed -i "s|^$1 = .*|$1 = $2|" "$C"; sleep 5; }
+set_ key '"Meta+Space"'; eq "other key" "$(who $METASPACE)" hotrofi; eq "Meta free, KRunner is off" "$(who $META)" ""
+set_ krunner '"on"'; eq "krunner on" "$(who $ALTSPACE)" org.kde.krunner.desktop; set_ krunner '"off"'; eq "krunner off" "$(who $ALTSPACE)" ""
+set_ key '"Nonsense+Q"'; eq "mistake: key stays" "$(who $METASPACE)" hotrofi; eq "said so" "$(grep -c 'cannot read "Nonsense+Q"' "$L")" 1
+set_ key '""'; eq "no key" "$(who $METASPACE)" ""
+set_ key '"Meta"'; eq "Meta again" "$(who $META)" hotrofi
+kill $DP; sleep 1
+./hotrofi uninstall; eq "uninstall: Alt+Space" "$(who $ALTSPACE)" org.kde.krunner.desktop; eq "unmasked" "$(tail -3 "$T/sc" | grep -c "unmask plasma-krunner")" 1; eq "uninstall" "$(who $META)" org.kde.krunner.desktop
+kill $K; echo "$n checks, $bad failed"; (( bad == 0 ))

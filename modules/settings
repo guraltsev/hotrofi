@@ -1,0 +1,17 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: System settings
+# ICON: preferences-system
+# KEY: s
+. "$HOTROFI_LIB"
+need kcmshell6
+if [[ $RETV == 1 ]]; then bg systemsettings "$INFO"; exit; fi
+opt prompt Settings; opt no-custom true
+list=${XDG_CACHE_HOME:-$HOME/.cache}/hotrofi-settings         # kcmshell6 is slow; renewed daily
+if [[ ! -s $list || -n $(find "$list" -mtime +0 2>/dev/null) ]]; then
+    mkdir -p "${list%/*}"; kcmshell6 --list >"$list" 2>/dev/null
+fi
+while read -r id dash text; do
+    [[ $dash == - ]] && row "$text" preferences-system "$id" "$id"
+done <"$list"

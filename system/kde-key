@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+"""kde-key apply [--force]: key and krunner as config.toml says; does nothing if they were applied already.
+kde-key undo: the key and KRunner as they were before hotrofi.
+
+Two steps: tell KDE's running shortcut service (KWin, over D-Bus), so it applies at once; then make sure
+it is in the saved file, ~/.config/kglobalshortcutsrc, which KDE reads at login. (Only editing the file
+has no effect on a running session.)
+"""
+import json, os, subprocess, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "../bin"))
+import hotrofi_conf as cf
+
+ME = ["hotrofi", "open", "Hotrofi", "Open hotrofi"]          # also in bin/hotrofid, which receives it
+STATE = os.path.join(cf.STATE, "taken.json")
+APPLIED = os.path.join(cf.STATE, "applied.json")
+KRUNNER = os.path.join(os.path.dirname(STATE), "krunner.json")
+KR = "org.kde.krunner.desktop"
+
+
+def call(method, sig, *args):
+    r = subprocess.run(["busctl", "--user", "--json=short", "call", "org.kde.kglobalaccel", "/kglobalaccel",
+                        "org.kde.KGlobalAccel", method, sig, *map(str, args)], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"kde-key: KDE's shortcut service: {r.stderr.strip()}")
+    return json.loads(r.stdout)["data"] if r.stdout.strip() else None
+
+
+def seqs(keys):
+    """[[int, ...], ...] as busctl arguments of type a(ai); a sequence always has 4 numbers."""
+    out = [len(keys)]
+    for k in keys:
+        out += [4, *(list(k) + [0] * 4)[:4]]
+    return out
+
+
+def keys_of(action):
+    return [s[0] for s in call("shortcutKeys", "as", 4, *action)[0]]
+
+
+def set_foreign(action, keys):
+    call("setForeignShortcutKeys", "asa(ai)", 4, *action, *seqs(keys))
+
+
+def load():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+
+def save(taken):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w") as f:
+        json.dump(taken, f)
+
+
+def saved(*args):
+    """kreadconfig6/kwriteconfig6 on our entry of the saved file."""
+    tool = "kwriteconfig6" if args else "kreadconfig6"
+    r = subprocess.run([tool, "--file", "kglobalshortcutsrc", "--group", ME[0], "--key", ME[1], *args],
+                       capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def unset():
+    taken = load()
+    call("unregister", "ss", ME[0], ME[1])
+    for action, key in taken:
+        keys = keys_of(action)
+        if [key, 0, 0, 0] not in keys:
+            set_foreign(action, keys + [[key, 0, 0, 0]])
+            print(f"{action[2]}: {action[3]} has its key again")
+    if os.path.exists(STATE):
+        os.remove(STATE)
+
+
+def register():
+    call("doRegister", "as", 4, *ME)
+
+
+def set_key(key):
+    want = cf.code(key)
+    register()                                              # before taking the key from anyone
+    before = load()
+    taken = [t for t in before if t[1] == want]
+    call("setShortcutKeys", "asa(ai)u", 4, *ME, *seqs([]), 6)
+    off = os.path.exists(KRUNNER)
+    for action, old in before:                              # our key until now: give it back
+        if off and action[0] == KR:
+            taken += [[action, old]] if [action, old] not in taken else []   # when KRunner is back
+        elif old != want and [old, 0, 0, 0] not in keys_of(action):
+            set_foreign(action, keys_of(action) + [[old, 0, 0, 0]])
+    for s in call("getGlobalShortcutsByKey", "i", want)[0]:
+        action = [s[2], s[0], s[3], s[1]]
+        if action[:2] == ME[:2]:
+            continue
+        set_foreign(action, [k for k in keys_of(action) if k != [want, 0, 0, 0]])
+        if [action, want] not in taken:
+            taken.append([action, want])
+        print(f"{key} taken from {action[2]}")
+    save(taken)
+    call("setShortcutKeys", "asa(ai)u", 4, *ME, *seqs([[want]]), 6)   # 6: present, and not the old value
+    if [want, 0, 0, 0] not in keys_of(ME):
+        unset()
+        sys.exit(f"kde-key: KDE did not accept {key}; it is back where it was")
+    print(f"{key} opens hotrofi now")
+    for _ in range(20):                                     # KDE saves it itself, a moment later
+        if saved().startswith(key + ","):
+            break
+        time.sleep(0.25)
+    else:
+        saved(f"{key},none,{ME[3]}")
+    print("and after the next login (saved in ~/.config/kglobalshortcutsrc)")
+
+
+def krunner(on):
+    """Masked for this account: neither its shortcuts, nor D-Bus, nor typing on the desktop start it."""
+    def systemctl(*args):
+        subprocess.run(["systemctl", "--user", "-q", *args], check=False)
+    if on:
+        if not os.path.exists(KRUNNER):
+            return
+        systemctl("unmask", "plasma-krunner.service")
+        with open(KRUNNER) as f:
+            for action, keys in json.load(f):
+                set_foreign(action, keys)
+        os.remove(KRUNNER)
+        print("KRunner is on again")
+        return
+    actions = [[a[0], a[1], a[2], a[3]] for a in call("allActionsForComponent", "as", 4, KR, "", "", "")[0]]
+    if not os.path.exists(KRUNNER):
+        os.makedirs(os.path.dirname(KRUNNER), exist_ok=True)
+        with open(KRUNNER, "w") as f:
+            json.dump([[a, keys_of(a)] for a in actions], f)
+    for a in actions:
+        set_foreign(a, [])
+    systemctl("stop", "plasma-krunner.service")
+    systemctl("mask", "plasma-krunner.service")
+    print('KRunner is off (krunner = "on" in config.toml brings it back)')
+
+
+def apply(force):
+    try:
+        c = cf.load()
+    except cf.Bad as e:
+        sys.exit(str(e))
+    want = {"key": c["key"], "krunner": c["krunner"]}
+    try:
+        with open(APPLIED) as f:
+            was = json.load(f)
+    except FileNotFoundError:
+        was = {}
+    if force or was.get("key") != want["key"]:
+        if want["key"]:
+            set_key(want["key"])
+        else:
+            unset()
+    if force or was.get("krunner") != want["krunner"]:
+        krunner(want["krunner"] == "on")
+    if want != was:
+        os.makedirs(os.path.dirname(APPLIED), exist_ok=True)
+        with open(APPLIED, "w") as f:
+            json.dump(want, f)
+
+
+if sys.argv[1:] in (["apply"], ["apply", "--force"]):
+    apply("--force" in sys.argv)
+elif sys.argv[1:] == ["undo"]:
+    krunner(True)
+    unset()
+    if os.path.exists(APPLIED):
+        os.remove(APPLIED)
+else:
+    sys.exit(__doc__)

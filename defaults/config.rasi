@@ -1,0 +1,76 @@
+/* hotrofi: rofi's own configuration file (~/.config/hotrofi/config.rasi)
+ *
+ * Any option of rofi can stand here: "man rofi" explains them, and
+ *     rofi -config ~/.config/hotrofi/config.rasi -dump-config
+ * lists all of them with their values. Saved changes apply at the next opening. Comments look like this.
+ * A mistake shows as an error when the box opens; "hotrofi doctor" checks the file too.
+ *
+ * Not here, because hotrofi sets them from config.toml: modes and combi-modes (the tabs), terminal,
+ * run-command and run-shell-command (programs get a scope of their own, so that they outlive hotrofi),
+ * display-combi (the name of the Apps tab) and pid.
+ *
+ * The look is in theme.rasi.
+ */
+configuration {
+    /* --- what is shown --- */
+
+    /* the tabs along the bottom; false hides them, Ctrl+Tab still works */
+    sidebar-mode: true;
+    show-icons: true;
+    /* icon theme; without it, the desktop's: icon-theme: "Papirus"; */
+
+    /* how a program is shown. Also possible: {generic} {exec} {categories} {comment},
+       e.g. "{name} [<span size='small'>({generic})</span>]" */
+    drun-display-format: "{name}";
+    /* also list a program's actions, such as "New private window" */
+    drun-show-actions: false;
+    /* no "drun" or "hub" in front of the rows of Apps */
+    combi-hide-mode-prefix: true;
+
+    /* --- finding --- */
+
+    /* where the text you type has to match:
+         "prefix"  the start of any word    "normal"  anywhere
+         "fuzzy"   its letters in that order, scattered
+         "regex", "glob"                    as patterns */
+    matching: "prefix";
+    /* several words may match in any order */
+    tokenize: true;
+    /* true: capitals count */
+    case-sensitive: false;
+    /* true: e finds é too */
+    normalize-match: false;
+    /* which parts of a program are searched: name, generic, exec, categories, keywords, comment */
+    drun-match-fields: "name,generic,keywords";
+    /* words starting with this are excluded ("-" is rofi's default); '\0' turns that off */
+    matching-negate-char: '\0';
+    /* false: the programs you start most come first. true: the best match of the text does
+       (sorting-method: "normal" or "fzf") */
+    sort: false;
+    /* false: count what you start, for the order above */
+    disable-history: false;
+
+    /* --- mouse --- */
+
+    /* true: pointing at a row selects it */
+    hover-select: false;
+    /* a click outside closes the box */
+    click-to-exit: true;
+
+    /* --- keys inside the box: several with commas --- */
+
+    /* "rofi -dump-config" lists all of them (kb-...). A key can have one use only: before you give it
+       another, remove it from the one that has it. These are rofi's defaults, to change: */
+    kb-mode-next: "Shift+Right,Control+Tab";
+    kb-mode-previous: "Shift+Left,Control+ISO_Left_Tab";
+    /* Enter; Ctrl+Enter sends the text on as typed even if a row matches */
+    kb-accept-entry: "Control+j,Control+m,Return,KP_Enter";
+    kb-accept-custom: "Control+Return";
+    /* the menu of a row in Apps and Windows: close, hide, put last, ... */
+    kb-accept-alt: "Shift+Return";
+    kb-row-up: "Up,Control+p";
+    kb-row-down: "Down,Control+n";
+    kb-cancel: "Escape,Control+g,Control+bracketleft";
+}
+
+@theme "theme"

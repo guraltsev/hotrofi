@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+[Unit]
+Description=hotrofi: a loaded rofi, shown by the key
+# KDE starts graphical-session.target after KWin (with WAYLAND_DISPLAY set) and the desktop are up.
+# Without After= this would race with them; PartOf= stops it at logout.
+After=graphical-session.target
+PartOf=graphical-session.target
+# However often it fails, try again
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/hotrofi daemon
+Restart=always
+RestartSec=2
+# stopping it must not close what you started from it
+KillMode=process
+# never in swap: that would make the first opening slow
+MemorySwapMax=0
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# hotrofi open                  the box: shows hotrofid's waiting rofi (or closes it)
+# hotrofi open MODULE [TEXT]    one module, optionally with text already typed
+# hotrofi open --next ...       the same, called from inside rofi: wait for that rofi to close
+# The key does not come through here: KWin tells hotrofid directly.
+set -u
+repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+run=${XDG_RUNTIME_DIR:-/run/user/$UID}
+export HOTROFI=$repo/hotrofi HOTROFI_LIB=$repo/lib/module.sh HOTROFI_REPO=$repo ROFI_PLUGIN_PATH=${ROFI_PLUGIN_PATH:-$HOME/.local/lib/hotrofi}
+unset HOTROFI_GATE
+
+# The files have no line break at the end, which read calls a failure
+is() { local comm=; pid=; { read -r pid <"$1"; } 2>/dev/null; [[ $pid =~ ^[0-9]+$ ]] && read -r comm 2>/dev/null <"/proc/$pid/comm" && [[ $comm == "$2" ]]; }
+if [[ ${1-} == --next ]]; then
+    shift
+    for _ in {1..100}; do is "$run/rofi.pid" rofi || break; sleep 0.02; done
+elif (( $# == 0 )) && is "$run/hotrofi/hotrofid.pid" hotrofid; then kill -USR1 "$pid"; exit
+elif is "$run/rofi.pid" rofi; then kill "$pid"; exit 0; fi
+
+(( $# )) || exec "$repo/bin/hotrofi_conf.py" rofi       # no hotrofid: an ordinary rofi
+
+name=$1 filter=${2-}
+"$repo/bin/hotrofi_conf.py" files
+. "$HOTROFI_LIB"
+file=$HOTROFI_CONF/modules/$name
+[[ -x $file ]] || file=$repo/modules/$name
+[[ $name != */* && -x $file ]] || { echo "hotrofi: no module '$name' (hotrofi list)" >&2; exit 1; }
+# A module that starts rofi (or anything else) itself says "# LAUNCH: self"
+if grep -qm1 '^# LAUNCH: self' "$file"; then exec "$file" --launch "$filter"; fi
+exec "${ROFI[@]}" -show "$name" -modes "$name:$file" -filter "$filter"

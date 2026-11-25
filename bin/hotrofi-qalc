@@ -1,0 +1,8 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# qalc as rofi-calc should run it: never waiting for an answer, without its first-use questions.
+. "$HOTROFI_LIB"
+out=$(qalc "${QALC_OPTIONS[@]}" "$@" </dev/null); rc=$?
+printf '%s\n' "$out" | grep -v '^warning: Unknown variables'
+exit $rc

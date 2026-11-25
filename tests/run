@@ -1,0 +1,139 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# Tests that need no rofi: module protocol, keyword routing, installer, uninstaller.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local/share \
+       XDG_STATE_HOME=$T/home/.local/state XDG_CACHE_HOME=$T/home/.cache XDG_CURRENT_DESKTOP=KDE
+mkdir -p "$XDG_CONFIG_HOME" "$T/bin"; export PATH=$T/bin:$PATH LOG=$T/log
+mkdir -p "$XDG_CONFIG_HOME/hotrofi"; echo "/* mine */" > "$XDG_CONFIG_HOME/hotrofi/theme.rasi"
+fake() { printf '#!/bin/bash\n%s\n' "$2" > "$T/bin/$1"; chmod +x "$T/bin/$1"; }
+fake setsid 'shift; "$@"'
+fake xdg-open 'printf "open %s\n" "$*" >>"$LOG"'
+fake systemctl 'echo "systemctl $*" >>"$LOG"'
+fake systemd-run 'while [[ $1 == --* ]]; do shift; done; "$@"'
+fake loginctl 'echo "loginctl $*" >>"$LOG"'
+fake busctl 'echo "busctl $*" >>"$LOG"; [[ $* != *status* ]]'
+fake kbuildsycoca6 'exit 0'
+fake cc 'while [[ $1 != -o ]]; do shift; done; echo so >"$2"'; fake pkg-config 'exit 0'
+fake rofi '[[ $1 == -help ]] && { echo "    • +hotrofi-windows +hotrofi-apps (external)"; echo "    • calc (external)"; seq 100000; }; echo "rofi $*" >>"$LOG"; exit 0'
+n=0 bad=0
+eq() { n=$((n+1)); [[ $2 == "$3" ]] || { bad=$((bad+1)); printf 'FAIL %s\n  got:  %s\n  want: %s\n' "$1" "$2" "$3"; }; }
+has() { n=$((n+1)); [[ $2 == *"$3"* ]] || { bad=$((bad+1)); printf 'FAIL %s\n  got: %s\n  want in it: %s\n' "$1" "$2" "$3"; }; }
+
+for f in hotrofi bin/* system/kde-key lib/*.sh system/*.sh modules/*; do
+    case $(head -1 "$f") in *python3) python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$f" ;; *) bash -n "$f" ;; esac
+    eq "syntax $f" $? 0
+done
+for p in fedora:fedora: ubuntu:debian:debian manjaro:arch:arch opensuse-tumbleweed:suse:"opensuse suse"; do
+    IFS=: read -r id want like <<<"$p"; printf 'ID=%s\nID_LIKE="%s"\n' "$id" "$like" > "$T/os"
+    eq "detect $id" "$(HOTROFI_OS_RELEASE=$T/os ./hotrofi detect)" "$want"
+done
+
+# sudo only after a yes
+fake rpm '[[ $2 != meson ]]'; fake sudo 'echo "sudo $*" >>"$LOG"; exit 1'; printf 'ID=fedora\n' > "$T/os"; : >"$LOG"
+out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install <<<n 2>&1)
+has "says the command" "$out" "dnf install meson"; eq "no: no sudo" "$(cat "$LOG")" ""
+out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install </dev/null 2>&1); eq "no answer: no sudo" "$(cat "$LOG")" ""
+out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install --no-sudo <<<y 2>&1); has "--no-sudo: command" "$out" "sudo dnf install meson"; eq "--no-sudo" "$(cat "$LOG")" ""
+out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install <<<y 2>&1); has "yes: sudo" "$(cat "$LOG")" "system/fedora.sh"
+has "refused" "$out" "nothing else was changed"; eq "nothing linked" "$([[ -e $HOME/.local/bin/hotrofi ]]; echo $?)" 1
+fake rpm 'exit 0'; : >"$LOG"; HOTROFI_OS_RELEASE=$T/os ./hotrofi install >/dev/null 2>&1; eq "packages there" $? 0
+eq "packages there: no sudo" "$(grep -c sudo "$LOG")" 0; ./hotrofi uninstall >/dev/null
+rm "$T/bin/rpm" "$T/bin/sudo"
+
+rm "$XDG_CONFIG_HOME/hotrofi/config.toml"; out=$(./hotrofi install --no-packages 2>&1); eq "install" $? 0
+has "config.toml made" "$out" "created $XDG_CONFIG_HOME/hotrofi/config.toml"
+eq "my file stays" "$(cat "$XDG_CONFIG_HOME/hotrofi/theme.rasi")" "/* mine */"
+eq "rofi untouched" "$([[ -e $XDG_CONFIG_HOME/rofi ]]; echo $?)" 1
+./hotrofi install --no-packages >/dev/null 2>&1; eq "install twice" $? 0
+
+M=$PWD/modules C=$XDG_CONFIG_HOME/hotrofi/config.toml HOTROFI=$PWD/hotrofi HOTROFI_REPO=$PWD HOTROFI_LIB=$PWD/lib/module.sh XDG_RUNTIME_DIR=$T; export HOTROFI HOTROFI_REPO HOTROFI_LIB XDG_RUNTIME_DIR; export PATH=$HOME/.local/bin:$PATH
+text() { tr '\0\037' '|~' ; }
+go() { : >"$LOG"; ROFI_RETV=2 "$M/go" "$1"; cat "$LOG"; }
+eq "go lists nothing" "$(ROFI_RETV=0 "$M/go")" ""
+has "go: web, encoded" "$(go 'g a b&cé')" "open https://www.google.com/search?q=a%20b%26c%C3%A9"
+has "go: sum" "$(go '2+2')" "-show calc"
+has "go: sum text" "$(go '= 5 ft to cm')" "-filter  5 ft to cm"
+has "go: spaces sum" "$(go '20 EUR to USD')" "-filter 20 EUR to USD"
+has "go: odd key" "$(go '.* x')" "-filter .* x"
+has "go: module key" "$(go 'win fire')" "-show windows"
+echo "$$" > "$T/rofi.pid"; fake rofi 'echo "opened $*" >>"$LOG"'; : >"$LOG"; hotrofi open
+has "stale pid: opens" "$(cat "$LOG")" "-show combi"
+mkdir "$T/x"; cp /usr/bin/sleep "$T/x/rofi"; "$T/x/rofi" 30 & printf %s $! > "$T/rofi.pid"; sleep 0.2; : >"$LOG"; hotrofi open; sleep 0.2
+eq "open: closes it" "$(cat "$LOG")$(kill -0 $! 2>/dev/null && echo alive)" ""
+fake rofi '[[ $1 == -help ]] && { echo "    • calc (external)"; seq 100000; }; echo "rofi $*" >>"$LOG"; exit 0'
+has "hub" "$("$M/hub" | text)" "Calculator|icon~accessories-calculator~info~calc"
+eq "hub hides go" "$("$M/hub" | grep -c 'go$')" 0
+has "power asks" "$(ROFI_RETV=1 ROFI_INFO=off "$M/power" | text)" "Yes, shut down"
+: >"$LOG"; ROFI_RETV=1 ROFI_INFO=no "$M/power"; eq "power no" "$(cat "$LOG")" ""
+mkdir -p "$HOME/Documents/a/b/.git" "$HOME/Documents/node_modules/c/.git"
+p=$("$M/projects" | text); has "projects" "$p" "b   ~/Documents/a/b|icon"; eq "projects prune" "$(grep -c node_modules <<<"$p")" 0
+mkdir -p "$XDG_DATA_HOME"; touch "$HOME/x y.txt"
+echo "<xbel><bookmark href='file://$HOME/x%20y.txt' visited='2026'/><bookmark href='file:///nope' visited='2027'/></xbel>" > "$XDG_DATA_HOME/recently-used.xbel"
+has "recent" "$("$M/recent" | text)" "x y.txt   ~|icon"
+: >"$LOG"; fake rofi 'echo "20 EUR ≈ \$21.60"'; fake wl-copy 'cat >>"$LOG"'
+WAYLAND_DISPLAY=x "$M/calc" --launch ""; eq "calc copies the result" "$(cat "$LOG")" '$21.60'
+: >"$LOG"; fake rofi 'echo "20 EUR = approx. \$21.60"'; WAYLAND_DISPLAY=x "$M/calc" --launch ""; eq "calc: approx." "$(cat "$LOG")" '$21.60'
+fake rofi '[[ $1 == -help ]] && { echo "    • calc (external)"; seq 100000; }; exit 0'
+
+
+# config.toml
+bad() { printf '%s\n' "$2" >"$C"; has "config: $1" "$(bin/hotrofi_conf.py check 2>&1)" "$3"; }
+cp "$C" "$T/c"; eq "defaults are right" "$(bin/hotrofi_conf.py check 2>&1)" ""
+eq "every default setting has a comment" "$(awk '/^[a-z_]+ = /{ if (p !~ /^#/) print } { p = $0 }' defaults/config.toml | grep -vE '^(windows|depth|apps|[a-z]+) = ')" ""
+bad "not TOML" 'key = Meta' "config.toml:"
+bad "unknown" 'kye = "x"' "unknown setting: kye"
+bad "unknown in a section" $'[files]\nrow = 1' "unknown setting: files.row"
+bad "type" $'[files]\nrows = "many"' "files.rows: should be a whole number"
+bad "key" 'key = "Hyper+X"' 'cannot read "Hyper+X"'
+bad "tab" 'tabs = ["apps", "nope"]' 'no module "nope"'
+bad "box" 'tabs = ["calc"]' "cannot be a tab"
+bad "windows" $'[apps]\nwindows = "top"' "apps.windows: should be"
+bad "only windows" 'tabs = ["windows"]' "needs another tab"
+bad "engine" $'[web.engines]\ng = "x"' "web.engines.g: needs a name and a url"
+has "mistake: defaults" "$(bin/hotrofi_conf.py get key 2>/dev/null)" "Meta"
+order() { grep -v -e ^-help "$LOG" | sed -n 's/.* -modes \(.*-combi-modes.*\)/\1/p'; }
+fake rofi '[[ $1 == -help ]] && { echo hotrofi-windows hotrofi-apps; exit; }; echo "$*" >>"$LOG"'
+cp "$T/c" "$C"; : >"$LOG"; ./hotrofi open
+R=$XDG_CONFIG_HOME/hotrofi/rules.toml; rule() { bin/hotrofi_conf.py rule "$@"; }
+eq "rules: default is right" "$(bin/hotrofi_conf.py check 2>&1)" ""
+rule programs 'A "b" \c é' hide; rule programs Foot last; rule windows org.x hide; rule windows gone hide; rule windows gone show; rule programs Foot hide
+eq "rules: written" "$(grep -v '^#' "$R")" $'\n[programs]\n"A \\"b\\" \\\\c é" = "hide"\n"Foot" = "hide"\n\n[windows]\n"org.x" = "hide"'
+has "rules: comments stay" "$(cat "$R")" "# hotrofi: what to hide"
+printf '[programs]\nFoot = "no"\n' >"$R"; has "rules: mistake" "$(bin/hotrofi_conf.py check 2>&1)" 'rules.toml: programs: Foot: should be'
+rule programs X hide 2>/dev/null; eq "rules: a file with a mistake is not overwritten" "$(cat "$R")" $'[programs]\nFoot = "no"'
+rm "$R"
+has "order" "$(order | sed "s#$PWD/bin/hotrofi-tab##g")" "hotrofi-apps,hotrofi-windows,Projects: projects,Recent: recent,Files: files,Settings: settings"
+gate() { printf 'tabs = %s\n' "$1" >"$C"; python3 -Bc 'import sys; sys.path.insert(0, "bin"); import hotrofi_conf as c; print(c.gate(c.load()))'; }
+mv "$HOME/.local/lib/hotrofi/libhotrofi-apps.so" "$T/so"; eq "gate without the plugin" "$(gate '["apps", "windows", "files"]')" windows; mv "$T/so" "$HOME/.local/lib/hotrofi/libhotrofi-apps.so"
+eq "gate" "$(gate '["apps", "windows", "files"]') $(gate '["apps"]') $(gate '["windows", "apps"]') $(gate '["files", "apps", "recent"]')" "files hub hub recent"
+cat >"$C" <<'X'
+key = ""
+tabs = ["projects", "apps"]
+[tab_names]
+projects = "Code"
+[keywords]
+power = "zz"
+[modules]
+disabled = ["ssh"]
+[projects]
+folders = ["~/Docs"]
+[web.engines]
+g = { name = "G", url = "http://x/?a=%s&b" }
+X
+: >"$LOG"; ./hotrofi open; has "tab name, first" "$(order)" "-show Code"
+l=$(./hotrofi list); has "keyword" "$l" "power      zz"; eq "disabled" "$(grep -c '^ssh' <<<"$l")" 0
+has "go: keyword" "$(go 'zz lock')" "-show power"; has "go: engine" "$(go 'g a&b')" "open http://x/?a=a%26b&b"
+./hotrofi new mine >/dev/null; has "own module" "$(./hotrofi list)" "mine       mine"
+printf '#!/bin/bash\n# DESC: My power\n' >"$XDG_CONFIG_HOME/hotrofi/modules/power"; chmod +x "$XDG_CONFIG_HOME/hotrofi/modules/power"
+eq "mine before hotrofi's" "$(./hotrofi list | grep -c '^power.*My power')" 1
+mkdir -p "$T/hotrofi/rows"; printf 'ready\n' >"$T/hotrofi/rows/projects"
+eq "tab: prepared" "$(HOTROFI_GATE=windows ROFI_RETV=0 bin/hotrofi-tab projects)" ready
+
+./hotrofi uninstall >/dev/null 2>&1; eq "uninstall" $? 0
+eq "unit gone" "$([[ -L $XDG_CONFIG_HOME/systemd/user/hotrofi.service ]]; echo $?)" 1
+eq "link gone" "$([[ -L $HOME/.local/bin/hotrofi ]]; echo $?)" 1; eq "settings stay" "$([[ -e $C ]]; echo $?)" 0
+echo "$n checks, $bad failed"; (( bad == 0 ))

@@ -1,0 +1,14 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# hotrofi-tab MODULE: a part of the box, as rofi runs it. hotrofid prepares the first lists in advance
+# (rows/MODULE); the tab it calls HOTROFI_GATE waits for the key, and with it the whole loaded rofi.
+if [[ ${ROFI_RETV:-0} == 0 && -n ${HOTROFI_GATE-} ]]; then
+    d=${XDG_RUNTIME_DIR:-/run/user/$UID}/hotrofi
+    if [[ $1 == "$HOTROFI_GATE" ]]; then exec cat "$d/gate"; fi
+    if [[ -e $d/rows/$1 ]]; then exec cat "$d/rows/$1"; fi
+fi
+name=$1; shift
+f=${XDG_CONFIG_HOME:-$HOME/.config}/hotrofi/modules/$name
+[[ -x $f ]] || f=$HOTROFI_REPO/modules/$name
+exec "$f" "$@"

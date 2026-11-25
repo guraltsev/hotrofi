@@ -1,0 +1,15 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# HIDDEN: Apps sends here what matched nothing (or Ctrl+Enter).
+#   "g words"     web search     "= 2+2" or plain "2+2"   calculator
+#   "KEYWORD words"   the module with that keyword, with the words already typed
+[[ ${ROFI_RETV-} == 2 ]] || exit 0
+. "$HOTROFI_LIB"
+text=$1 key=${1%% *} rest=
+[[ $text == *' '* ]] && rest=${text#* }
+if [[ $text == =* ]]; then bg "$HOTROFI" open --next calc "${text#=}"; exit; fi
+if [[ -n $rest && -n $key && -n ${WEB_URL[$key]-} ]]; then bg "$HOTROFI_REPO/modules/web" --open "$key" "$rest"; exit; fi
+try() { if [[ $keyword == "$key" ]]; then bg "$HOTROFI" open --next "$name" "$rest"; exit; fi; }
+each_module try
+bg "$HOTROFI" open --next calc "$text"

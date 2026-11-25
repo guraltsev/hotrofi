@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: Find files by name
+# ICON: system-search
+# KEY: f
+# LAUNCH: self
+# In its tab: type words, then Enter. From Apps: "f words". Uses plocate's index (renewed daily).
+# Enter opens the file, Alt+1 its folder. Typing further narrows the list.
+. "$HOTROFI_LIB"
+if [[ ${1-} == --launch ]]; then
+    FILES_QUERY=${2-} exec "${ROFI[@]}" -show files -modes "files:$HOTROFI_REPO/modules/files"
+fi
+need plocate
+case $RETV in
+    1)  bg xdg-open "$INFO"; exit ;;
+    10) bg xdg-open "$(dirname "$INFO")"; exit ;;
+    2)  query=$1 ;;
+    *)  query=${FILES_QUERY-} ;;
+esac
+opt prompt Files; opt use-hot-keys true
+[[ -n $query ]] || { opt message "Type part of a name, then Enter"; exit 0; }
+opt message "Enter opens · Alt+1 opens the folder"
+read -ra words <<<"$query"
+found=
+while IFS= read -r -d '' p; do
+    [[ $p == *$'\n'* ]] && continue
+    found=1
+    if [[ -d $p ]]; then i=folder; else i=text-x-generic; fi
+    row "${p/#"$HOME"/\~}" "$i" "$p"
+done < <(
+    # your own files first, without hidden folders; then the rest
+    plocate -0 -i -e -- "$HOME/" "${words[@]}" 2>/dev/null | grep -zv '/\.' | head -zn "$FILE_ROWS"
+    plocate -0 -i -e -l 2000 -- "${words[@]}" 2>/dev/null | grep -zv "^$HOME/" | head -zn "$FILE_ROWS")
+[[ -n $found ]] || say "Nothing found for: $query"

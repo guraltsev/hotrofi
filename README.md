@@ -1,0 +1,200 @@
+# hotrofi
+
+A fast launcher for KDE Plasma. Press the Win key: open windows, programs, projects, recent files, settings,
+a live calculator and web search, in one box that is there at once.
+
+![The box: open windows, then programs](docs/apps.png)
+
+hotrofi is [rofi](https://github.com/davatorium/rofi), kept loaded and invisible so that it opens in about
+25 ms, with a window switcher that works on Plasma's Wayland, a settings file explained line by line, and
+modules that are single files.
+
+- **Opens at once.** Nothing is started when you press the key.
+- **Windows and programs in one list**, programs by how often you use them.
+- **Tabs** (Ctrl+Tab) that keep what you typed: Apps, Windows, Projects, Recent, Files, Settings.
+- **Shift+Enter** on a row: close the window, put it last, hide it.
+- **Calculator and units** as you type (`20 EUR to USD`), through qalc.
+- **Easy to extend**: a module is one script in any language.
+
+## Requirements
+
+| | |
+|---|---|
+| Desktop | KDE Plasma 6 on Wayland |
+| System | Fedora, Debian/Ubuntu, Arch or openSUSE (or others, by hand), with systemd |
+| Programs | rofi 2.0 or newer, Python 3.11 or newer with PyGObject, qalc (libqalculate), wl-clipboard, plocate |
+| To build the plugins | a C compiler, pkg-config, the headers of rofi, GLib and cairo; for rofi-calc also git and meson |
+
+`install` takes care of the packages. hotrofi is developed and used on Fedora 45 with Plasma 6.8 and rofi 2.1.
+The package lists for the other systems have not been tried there: reports are welcome.
+On other desktops the box works, but the key, KRunner and the windows are Plasma's: bind `hotrofi open` to a
+key yourself.
+
+## Installation
+
+Clone this repository to a place where it can stay (the installation links to it), then in its folder:
+
+    ./hotrofi install
+
+In order, this
+
+1. **checks the packages.** If some are missing, it prints the one command that installs them and asks whether
+   to run it with sudo. You can run it yourself instead and start `install` again: sudo is not used then.
+   `--no-sudo` never asks; `--no-packages` skips this step, e.g. on another system.
+2. **creates `~/.config/hotrofi`** with the settings, leaving files that are there already. `~/.config/rofi` is
+   not touched.
+3. **links `~/.local/bin/hotrofi`.** (If `hotrofi` is not found afterwards, add `~/.local/bin` to your `PATH`.)
+4. **builds two things as you**, into `~/.local/lib/hotrofi`: the plugin for the lists (`plugin/hotrofi.c`), and
+   [rofi-calc](https://github.com/svenstaro/rofi-calc), downloaded from GitHub at a pinned commit, unless your
+   system has it.
+5. **takes the Win key and turns KRunner off** (its service is masked for your account and its shortcuts are
+   freed). The app menu (Alt+F1) stays. To choose otherwise **before** installing: `./hotrofi config` creates
+   the settings; then edit `key` and `krunner` in `~/.config/hotrofi/config.toml`.
+6. **starts a systemd user service**, `hotrofi.service`.
+
+Then press Win. `hotrofi doctor` checks everything.
+
+**Update:** `git pull`, then `./hotrofi install` again.
+
+**After an update of rofi** that breaks the calculator or the lists: `hotrofi build`.
+
+**Uninstall:** `hotrofi uninstall` stops the service, gives the key and KRunner back, and removes the link and
+the plugins. `~/.config/hotrofi` and the packages stay.
+
+## Using it
+
+| Key | |
+|---|---|
+| Win | open; again: close (Escape too) |
+| Enter | start, or switch to the window |
+| Shift+Enter | the row's menu (Apps and Windows) |
+| Ctrl+Tab, Ctrl+Shift+Tab | next tab, tab before; your text stays |
+| Ctrl+Enter | send the text on as typed, even if a row matches |
+| Alt+1 | Projects: a terminal there. Files: the folder |
+
+In **Apps**, text that matches nothing goes on:
+
+| Type            | Enter does                                             |
+|-----------------|--------------------------------------------------------|
+| `2+2`, `= 2+2`  | opens the calculator with it                           |
+| `20 EUR to USD` | the same: units, currencies, whatever qalc understands |
+| `g rust books`  | searches the web; the engines are in `config.toml`     |
+| `p hotrofi`      | opens the module with that keyword, text already typed |
+
+### Modules
+
+| Keyword | Module       | Tab | |
+|---------|--------------|-----|---|
+| `win`   | Windows      | yes | Enter switches |
+| `p`     | Projects     | yes | git repositories in the folders you name |
+| `r`     | Recent files | yes | |
+| `f`     | Files        | yes | by name, from plocate's index: type words, then Enter |
+| `s`     | Settings     | yes | KDE's settings pages |
+| `=`     | Calculator   |     | live; Ctrl+Enter copies the result, Enter keeps it in the history |
+| `web`   | Web search   |     | pick an engine, then type |
+| `ssh`   | SSH          |     | hosts from your ssh configuration |
+| `pw`    | Power        |     | lock, sleep, log out, restart, shut down; asks before the last three |
+
+They are also rows at the end of Apps. `hotrofi list` shows them, yours included. `hotrofi open MODULE [TEXT]`
+opens one directly, e.g. from a shortcut of your own.
+
+### Hide, put last, close
+
+![The menu of a window](docs/menu.png)
+
+Shift+Enter opens a row's menu. **Put last** keeps a program below everything else that matches, however often
+you use it. **Hide** takes it off the list; type `hidden` to see what is hidden and get it back. A program also
+has **Forget how often I used it**. For windows, both apply to all windows of that app. Helper windows that
+apps keep out of the taskbar and the switcher are not listed at all.
+
+## Settings
+
+In `~/.config/hotrofi`, made from `defaults/` when missing. The comments inside explain every setting.
+
+| File                    | What                                                                          |
+|-------------------------|-------------------------------------------------------------------------------|
+| `config.toml`           | the key, KRunner, tabs, keywords, folders, search engines, terminal           |
+| `config.rasi`           | rofi's own options: matching, sorting, keys inside the box                    |
+| `theme.rasi`, `colors/` | the look                                                                      |
+| `rules.toml`            | what is hidden or put last; written by the Shift+Enter menu                   |
+| `modules/`              | your own modules; one named like hotrofi's replaces it                         |
+
+Changes apply when you save, the key included. A mistake in `config.toml` or `rules.toml` shows as a
+notification, and the settings from before stay in force. New settings of later versions are in
+`defaults/config.toml`; those missing in your file have their defaults.
+
+### Your own modules
+
+`hotrofi new NAME` writes a working example into `~/.config/hotrofi/modules`. It is in the box at once. A module
+is any executable that speaks [rofi's script protocol](https://davatorium.github.io/rofi/current/rofi-script.5/):
+it prints rows, and is called again with the one you chose. Its first lines say how it is listed:
+
+    # DESC: shown in the box
+    # ICON: icon name
+    # KEY: keyword
+    # LAUNCH: self        it starts rofi itself, and gets --launch TEXT
+    # HIDDEN: not listed
+
+For bash, `. "$HOTROFI_LIB"` gives the settings as variables and these helpers (`lib/module.sh`): `row`, `opt`,
+`say`, `bg` and `need`.
+
+## When something does not work
+
+    hotrofi doctor
+    journalctl --user -u hotrofi
+
+| | |
+|---|---|
+| Win does nothing | Is the service running (`doctor`)? Has something else taken the key? `hotrofi install` takes it again. |
+| A change has no effect | A mistake in the file: see the notification, or `doctor`. |
+| No windows in Apps, or an empty calculator | rofi was updated: `hotrofi build`. |
+| A program is not listed | Is it hidden (type `hidden`)? Its `.desktop` file may say `NoDisplay`. |
+
+## What it does to your system
+
+It runs with your rights only; sudo is used for the packages, after asking. It sends nothing anywhere, except
+the web searches you make, rofi-calc's download while installing, and the exchange rates qalc may fetch. It
+does not index your files: Files uses plocate's index. Outside the repository it writes to `~/.config/hotrofi`,
+`~/.config/systemd/user`, `~/.local/bin/hotrofi`, `~/.local/lib/hotrofi`, `~/.local/state/hotrofi`,
+`~/.cache/hotrofi` (with a list of settings pages beside it), `$XDG_RUNTIME_DIR/hotrofi` and KDE's shortcuts.
+
+## How it works
+
+- **A loaded rofi always waits, invisible** (`bin/hotrofid`, about 25 MB together). rofi has no such mode: it
+  loads its tabs from left to right, then draws. The last one does not answer until the key is pressed, so all
+  is loaded by then. KWin tells hotrofid about the key over D-Bus, so no program starts. The waiting rofi is
+  replaced when programs, settings or screens change, and after sleep. Without the service, `hotrofi open`
+  starts an ordinary rofi.
+- **Windows** come from KWin's D-Bus service for KRunner, as KWin has no protocol for rofi's own window mode.
+  They are known only when the key is pressed, and rofi cannot change a loaded script's rows. So Apps and
+  Windows are a plugin (`plugin/hotrofi.c`) that reads them when rofi counts its rows to draw. Programs come
+  from rofi's own list; the plugin only orders and filters it. Without the plugin there is a slower Windows tab.
+- **The service** starts after `graphical-session.target`: KDE reaches that only once KWin and the desktop are
+  up and `WAYLAND_DISPLAY` is set. Should the shortcut service appear later or restart, hotrofid registers the
+  key then; a rofi that cannot start is tried again.
+- **Programs you start get a scope of their own**: stopping the service does not close them, and its memory
+  rules are not theirs. (rofi 2 needs `gio-launch: false` for that, or it ignores `run-command`.)
+- **rofi-calc's `-calc-command` is not used.** It passes results through a double-quoted shell, which turns
+  `$21.60` into `1.60`. The `calc` module copies what rofi-calc prints.
+
+## Development
+
+| | |
+|---|---|
+| `hotrofi`          | the command |
+| `bin/`            | `hotrofid` (the service), `hotrofi_conf.py` (settings), `hotrofi-open`, `hotrofi-tab` |
+| `plugin/`         | the lists, as a rofi plugin in C |
+| `modules/`, `lib/` | the modules and their helpers |
+| `system/`         | packages per system, the key in KDE, the service |
+| `defaults/`       | the settings as installed |
+
+Tests: `tests/run` (a few seconds, no rofi needed); `tests/windows` (D-Bus); `tests/kwin` (the key and the
+service against a real KWin without a screen, about two minutes; needs rofi and Plasma). None touches your
+settings. Issues and pull requests are welcome; please run `tests/run` first.
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 Gennady Uraltsev.
+
+rofi and rofi-calc (both MIT) are not part of this repository. hotrofi is an independent project, not affiliated
+with rofi or KDE.

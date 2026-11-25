@@ -1,0 +1,10 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: SSH
+# ICON: network-server
+# KEY: ssh
+# LAUNCH: self
+# rofi's own mode: hosts from ~/.ssh/config and known_hosts.
+. "$HOTROFI_LIB"
+exec "${ROFI[@]}" -show ssh -modes ssh -filter "${2-}"

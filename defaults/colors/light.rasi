@@ -1,0 +1,11 @@
+/* bg: the box; field: where you type; fg: text; dim: less important text; accent: prompt, hints, chosen tab;
+   select: the chosen row; edge: the border */
+* {
+    bg: #fbfbfcf8;
+    field: #eceef1;
+    fg: #1f2328;
+    dim: #6b7480;
+    accent: #0a62c4;
+    select: #cfe3fb;
+    edge: #d0d5dc;
+}

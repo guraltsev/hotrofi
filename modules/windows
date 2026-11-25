@@ -1,0 +1,27 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# DESC: Windows
+# ICON: preferences-system-windows
+# KEY: win
+# Enter switches to a window. KDE Plasma: rofi's own window mode cannot list Wayland windows there, so
+# this asks KWin, through the D-Bus service KRunner uses. The box has plugin/hotrofi.c instead; this is
+# for "hotrofi open windows" and for when the plugin does not load.
+import os, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "../bin"))
+from gi.repository import Gio, GLib
+import hotrofi_windows
+
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+retv = os.environ.get("ROFI_RETV", "0")
+if retv == "1":
+    bus.call_sync("org.kde.KWin", "/WindowsRunner", "org.kde.krunner1", "Run", GLib.Variant("(ss)", ("0_" + os.environ["ROFI_INFO"], "")),
+                  None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
+elif retv == "0":
+    print("\0prompt\x1fWindows\n\0no-custom\x1ftrue")
+    try:
+        for title, icon, uuid, cls in hotrofi_windows.windows(bus, 1000):
+            print(f"{title}\0icon\x1f{icon or 'application-x-executable'}\x1finfo\x1f{uuid}\x1fmeta\x1f{icon} {cls}")
+    except GLib.Error:
+        print("KWin did not answer\0nonselectable\x1ftrue")

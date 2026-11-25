@@ -1,0 +1,130 @@
+# hotrofi: settings (~/.config/hotrofi/config.toml)
+#
+# Saved changes apply by themselves within two seconds: no restart, no login. Exceptions are noted.
+# A line you delete or comment out falls back to the default, which is what you see here; the original
+# of this file is defaults/config.toml in the hotrofi repository. If a line has a mistake, hotrofi says so
+# in a notification and keeps the settings it had. "hotrofi doctor" checks this file as well.
+#
+# This file: what hotrofi does. How the box looks, and rofi's own options (matching, keys inside the
+# box, fonts, colours), are in config.rasi and theme.rasi next to it.
+#
+# The format is TOML (https://toml.io): text in "quotes", lists in [brackets], true or false without
+# quotes. In paths, ~ is your home folder. To use " or \ inside text, put it in 'single quotes'.
+#
+# To start again from the defaults: move this file away and run "hotrofi config".
+
+# --- The key -----------------------------------------------------------------------------------------
+
+# The key that opens the box, and closes it again. hotrofi registers it with KDE: it takes the key from
+# whatever has it, and gives it back when you choose another key or uninstall.
+#   "Meta"            the Win key alone
+#   "Meta+Space"      together with another key. Modifiers: Meta, Ctrl, Alt, Shift
+#   "Ctrl+Alt+R"      the last part can be a letter, a digit, Space, Tab, Return, or F1 to F35
+#   ""                none: open it with "hotrofi open", e.g. from a shortcut of your own
+# Other desktops than KDE Plasma: ignored; bind "hotrofi open" to a key there.
+key = "Meta"
+
+# KRunner, KDE's own launcher.
+#   "off"    it cannot start (its service is masked for your account) and its shortcuts (Alt+Space,
+#            Alt+F2, ...) are free. "on" or uninstalling hotrofi brings it back as it was.
+#   "on"     it stays, with its shortcuts, except a key that you give to hotrofi above.
+krunner = "off"
+
+# --- The tabs ----------------------------------------------------------------------------------------
+
+# The tabs of the box, from left to right. Ctrl+Tab goes to the next, Ctrl+Shift+Tab to the one before;
+# the text you typed stays. The box opens on the first.
+# "apps" is programs; every other name is a module, as listed by "hotrofi list", yours included:
+#   windows    open windows: Enter switches
+#   projects   git repositories: Enter opens the folder, Alt+1 a terminal in it
+#   recent     recently used files
+#   files      find files by name: type words, then Enter
+#   settings   KDE's settings pages
+#   web        web search
+#   power      lock, sleep, log out, restart, shut down
+# A module that is not a tab can still be reached from Apps by its keyword or its name. calc and ssh
+# are boxes of their own and cannot be tabs.
+# The order does not matter for speed: everything is loaded before you press the key.
+tabs = ["apps", "windows", "projects", "recent", "files", "settings"]
+
+# The text on the tabs. A name that is not here gets a capital letter: "recent" shows as Recent.
+# No commas or colons.
+[tab_names]
+apps = "Apps"
+windows = "Windows"
+
+# --- Programs ----------------------------------------------------------------------------------------
+
+[apps]
+# The open windows, in the same list as the programs (Enter switches, Shift+Enter: menu):
+#   "first"   above them: typing "fire" and Enter switches to an open Firefox; its program is further down
+#   "last"    below them: typing "fire" and Enter starts Firefox; its windows are further down
+#   "off"     not in this list, only in the Windows tab
+windows = "first"
+# Also list the modules (Calculator, Power, ...) at the end of the Apps tab, as rows to start.
+# Their keywords work either way.
+show_modules = true
+
+[programs]
+# The terminal emulator. Used for programs that need one, for ssh, and for Alt+1 in Projects. It has to
+# understand "-e COMMAND" (konsole, foot, alacritty, xterm, kitty, ... do).
+terminal = "konsole"
+
+# --- Modules -----------------------------------------------------------------------------------------
+
+[modules]
+# Modules you do not want at all: not listed, no keyword. Example: ["ssh", "power"]
+disabled = []
+
+# The keyword that starts a module from the Apps tab: "p hotrofi" + Enter opens Projects with "hotrofi"
+# typed already. (If your text also matches a program, press Ctrl+Enter instead of Enter.)
+# Those not named here keep the keyword from their own file (the line "# KEY:").
+[keywords]
+calc = "="
+windows = "win"
+projects = "p"
+recent = "r"
+files = "f"
+settings = "s"
+web = "web"
+ssh = "ssh"
+power = "pw"
+
+[projects]
+# Where to look for git repositories, and how many folders deep. A large depth makes the list slower to
+# prepare, not the box slower to open.
+folders = ["~/Documents"]
+depth = 4
+
+[files]
+# How many files to list, once for those in your home folder and once for the rest.
+rows = 200
+
+[recent]
+# How many recently used files to list.
+rows = 100
+
+[calculator]
+# Options for qalc, which does the calculating; see "man qalc". Each word is an item of the list.
+#   ["-s", "decimal comma 1"]          1,5 rather than 1.5
+#   ["-s", "precision 20"]             more digits
+#   ["-s", "angle unit degrees"]       sin(90) = 1
+options = ["-s", "percent 1"]
+
+# --- Web search --------------------------------------------------------------------------------------
+
+[web]
+# The engine for text typed in the Web module without picking one.
+default = "g"
+
+# The engines: "g rust books" in the Apps tab, then Enter, searches Google. The word before the = is
+# the keyword. In url, %s is replaced by what you typed. Your own list replaces this one as a whole.
+[web.engines]
+g   = { name = "Google",        url = "https://www.google.com/search?q=%s" }
+d   = { name = "DuckDuckGo",    url = "https://duckduckgo.com/?q=%s" }
+w   = { name = "Wikipedia",     url = "https://en.wikipedia.org/w/index.php?search=%s" }
+yt  = { name = "YouTube",       url = "https://www.youtube.com/results?search_query=%s" }
+gh  = { name = "GitHub",        url = "https://github.com/search?q=%s" }
+ax  = { name = "arXiv",         url = "https://arxiv.org/search/?searchtype=all&query=%s" }
+so  = { name = "StackExchange", url = "https://stackexchange.com/search?q=%s" }
+map = { name = "Maps",          url = "https://www.openstreetmap.org/search?query=%s" }
