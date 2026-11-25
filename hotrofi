@@ -13,8 +13,11 @@ CALC_URL=https://github.com/svenstaro/rofi-calc.git
 CALC_TAG=v2.5.1
 CALC_COMMIT=10b5e69efa95148a0d85e1c6c62e67c8289ee50c
 
+PROG=hotrofi
 say() { printf '%s\n' "$*"; }
 die() { printf 'hotrofi: %s\n' "$*" >&2; exit 1; }
+info() { say "hotrofi: $*"; }
+warn() { printf 'hotrofi: warning: %s\n' "$*" >&2; }
 
 usage() { cat <<'U'
 hotrofi open [MODULE [TEXT]]      open the box (or close it), or one module
@@ -23,9 +26,17 @@ hotrofi new NAME                  start a module of your own
 hotrofi config                    where the settings are; creates missing files
 hotrofi doctor                    check everything, the settings too
 
-hotrofi install [--no-sudo]       packages, rofi-calc, settings, service, key
+hotrofi install [--ff] [--no-sudo] [--no-packages]
+                                  packages, rofi-calc, settings, service, key; says when
+                                  upstream has newer commits than this checkout
+        --ff                     first bring the checkout up to date (git fast-forward only),
+                                 then install from what was pulled; when that is not possible
+                                 (local changes in the way, diverged, upstream unreachable)
+                                 it says what to solve and changes nothing
         --no-sudo                never run sudo: print the command for you to run
         --no-packages            do not look at packages at all
+        e.g.  hotrofi install          install as it is; says "origin/main has 2 newer commit(s)"
+              hotrofi install --ff     pull those, then install them
 hotrofi uninstall                 service, key, plugin and link away; settings and packages stay
 hotrofi build                     build the plugins again (after a rofi update)
 U
@@ -139,15 +150,24 @@ stop_service() {
 }
 
 cmd_install() {
-    local packages=1 use_sudo=1 sys script
+    local packages=1 use_sudo=1 ff=0 sys script opts=()
     while (( $# )); do
         case $1 in
-            --no-packages) packages=0 ;;
-            --no-sudo) use_sudo=0 ;;
+            --ff) ff=1 ;;
+            --no-packages) packages=0; opts+=("$1") ;;
+            --no-sudo) use_sudo=0; opts+=("$1") ;;
             *) die "unknown option $1 (the key and all else: $conf/config.toml)" ;;
         esac; shift
     done
     (( EUID )) || die "run it as yourself; it asks for sudo when needed"
+    . "$repo/lib/upstream.sh"
+    if [[ -z ${HOTROFI_PULLED:-} ]]; then
+        check_upstream "$repo"
+        if (( ff )) && pull_ff "$repo"; then
+            # what was pulled does the installing
+            HOTROFI_PULLED=1 exec "$repo/hotrofi" install "${opts[@]}"
+        fi
+    fi
     if (( packages )); then
         sys=$(detect); script=$repo/system/$sys.sh
         ask_packages "$script" "$sys"
@@ -160,6 +180,7 @@ cmd_install() {
     if plugin_ok && [[ $plugins/libhotrofi-apps.so -nt $repo/plugin/hotrofi.c ]]; then say "list plugin: already there"; else build_plugin; fi
     apply
     start_service
+    upstream_hint "$repo"
     say "Done. Try it now: hotrofi open. Settings: $conf/config.toml"
 }
 

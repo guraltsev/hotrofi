@@ -54,7 +54,28 @@ In order, this
 
 Then press Win. `hotrofi doctor` checks everything.
 
-**Update:** `git pull`, then `./hotrofi install` again.
+**Update:** `hotrofi install --ff`. hotrofi runs from this folder, so updating means bringing the folder up to
+date and installing again:
+
+- `hotrofi install` first asks the folder's upstream (`git fetch`, at most 30 s, never a password) and, at the
+  end, says when it has newer commits that are not in use yet, with their titles, and that `--ff` gets them.
+  It also points out files with uncommitted changes (they are in use too). It changes nothing in the folder.
+- `hotrofi install --ff` first brings the folder up to date (`git merge --ff-only`), then installs with the code
+  it pulled. When that is not possible it says what to solve, installs nothing and changes nothing:
+  - **local changes in the way** (uncommitted changes to files the update changes): commit, stash or undo them;
+  - **diverged** (the folder has commits of its own that upstream does not): `git rebase` or `git merge` there;
+  - **upstream unreachable**, no upstream branch, or not a git checkout: there is nothing to pull from.
+
+  Uncommitted changes to files the update does not touch stay as they are.
+
+Examples:
+
+    hotrofi install                  # install as it is; says "origin/main has 2 newer commit(s), not in use yet"
+    hotrofi install --ff             # pull those 2 commits, then install them
+    hotrofi install --ff --no-sudo   # the same, never running sudo
+    git -C ~/src/hotrofi stash; hotrofi install --ff; git -C ~/src/hotrofi stash pop   # changes in the way
+
+`git pull` followed by `./hotrofi install` still works the same.
 
 **After an update of rofi** that breaks the calculator or the lists: `hotrofi build`.
 
@@ -184,7 +205,7 @@ does not index your files: Files uses plocate's index. Outside the repository it
 | `hotrofi`          | the command |
 | `bin/`            | `hotrofid` (the service), `hotrofi_conf.py` (settings), `hotrofi-open`, `hotrofi-tab` |
 | `plugin/`         | the lists, as a rofi plugin in C |
-| `modules/`, `lib/` | the modules and their helpers |
+| `modules/`, `lib/` | the modules and their helpers; `lib/upstream.sh`: `install` and `install --ff` (the same in gmail-sync and gcalendar-sync: change them together) |
 | `system/`         | packages per system, the key in KDE, the service |
 | `defaults/`       | the settings as installed |
 
