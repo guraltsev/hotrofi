@@ -13,7 +13,7 @@ printf '#!/bin/bash\n[[ $1 == -help ]] && echo "  calc (external) hotrofi-window
 printf '#!/bin/bash\necho "$*" >> %s/sc\n' $T > $T/bin/systemctl; chmod +x $T/bin/systemctl
 export PATH=$T/bin:$HOME/.local/bin:$PATH; unset DISPLAY WAYLAND_DISPLAY
 kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.krunner.desktop --key _launch $'Meta\tAlt+Space\tAlt+F2\tSearch'
-start() { kwin_wayland --virtual --socket "wl-t$1" >"$T/kwin.log" 2>&1 & K=$!
+start() { kwin_wayland --virtual --output-count 2 --socket "wl-t$1" >"$T/kwin.log" 2>&1 & K=$!
     for _ in {1..50}; do busctl --user status org.kde.kglobalaccel >/dev/null 2>&1 && break; sleep 0.2; done; sleep 1; }
 n=0 bad=0
 eq() { n=$((n+1)); [[ $2 == "$3" ]] || { bad=$((bad+1)); printf 'FAIL %s\n  got:  %s\n  want: %s\n' "$1" "$2" "$3"; }; }
@@ -44,6 +44,22 @@ hotrofi open; sleep 0.5; eq "open shows it" "$(( $(drawn) > d ))" 1; kill $r2; s
 r3=$(waiting); kill -9 $r3; sleep 1.5; r4=$(waiting); eq "killed while waiting: another" "$([[ -n $r4 && $r4 != "$r3" ]]; echo $?)" 0
 touch "$XDG_DATA_HOME/applications/x.desktop"; sleep 3.5
 r5=$(waiting); eq "new program: reloaded" "$([[ -n $r5 && $r5 != "$r4" ]]; echo $?)" 0
+# the screen: the waiting rofi is on the screen of the focused window, also after that window moved
+screen() { awk '/wl_output#[0-9]+\.name\(/ { match($0, /wl_output#[0-9]+/); id = substr($0, RSTART, RLENGTH)
+                                             match($0, /"[^"]*"/); name[id] = substr($0, RSTART + 1, RLENGTH - 2) }
+                /get_layer_surface/ { on = "KWin decides"; if (match($0, /wl_output#[0-9]+/)) on = name[substr($0, RSTART, RLENGTH)] }
+                END { print on }' "$L"; }
+WAYLAND_DISPLAY=wl-t1 konsole --separate >/dev/null 2>&1 & KP=$!; sleep 3
+eq "on the screen of the focused window" "$(screen)" Virtual-0
+echo 'workspace.sendClientToScreen(workspace.activeWindow, workspace.screens[1]);' >"$T/move.js"
+busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript ss "$T/move.js" move >/dev/null
+busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting start; sleep 1
+eq "the window moved: so did the waiting rofi" "$(screen)" Virtual-1
+d=$(drawn); press; sleep 0.5; eq "shown there" "$(( $(drawn) > d ))" 1; eq "... still there" "$(screen)" Virtual-1
+press; sleep 1.5; eq "the next one too" "$(screen)" Virtual-1
+sed -i 's/^screen = .*/screen = "mouse"/' "$XDG_CONFIG_HOME/hotrofi/config.toml"; sleep 3.5
+eq "screen = mouse: where the mouse is, not the window" "$(screen)" Virtual-0
+kill $KP; sleep 1
 for i in 1 2 3 4 5; do d=$(drawn); press; a=${EPOCHREALTIME/./}; for _ in {1..300}; do (( $(drawn) > d )) && break; done; b=${EPOCHREALTIME/./}; times+=" $(( (b-a)/1000 ))"; press; sleep 1.5; done
 echo "ms from the key to drawn, polling included:$times"
 d=$(drawn); press; sleep 0.4; press; press; sleep 1.5; eq "close and reopen at once" "$(( $(drawn) > d + 1 ))" 1; press; sleep 1

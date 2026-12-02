@@ -164,6 +164,7 @@ bad "key" 'key = "Hyper+X"' 'cannot read "Hyper+X"'
 bad "tab" 'tabs = ["apps", "nope"]' 'no module "nope"'
 bad "box" 'tabs = ["calc"]' "cannot be a tab"
 bad "windows" $'[apps]\nwindows = "top"' "apps.windows: should be"
+bad "no screen" 'screen = " "' "screen: should be"
 bad "only windows" 'tabs = ["windows"]' "needs another tab"
 bad "engine" $'[web.engines]\ng = "x"' "web.engines.g: needs a name and a url"
 has "mistake: defaults" "$(bin/hotrofi_conf.py get key 2>/dev/null)" "Meta"
