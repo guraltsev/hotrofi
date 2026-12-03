@@ -6,6 +6,7 @@
     check          report mistakes
     shell          everything as shell variables, for lib/module.sh
     get NAME       one setting
+    rofi-bin       the rofi that hotrofi runs
     rule programs|windows NAME hide|last|show    change rules.toml
     rofi           an ordinary rofi with the tabs (without hotrofid)
 Also imported by hotrofid and kde-key.
@@ -142,7 +143,13 @@ def label(c, t):
 
 
 PLUGINS = os.environ.get("ROFI_PLUGIN_PATH") or HOME + "/.local/lib/hotrofi"
+PATCHED = PLUGINS + "/rofi/bin/rofi"                    # hotrofi build rofi
 _plugin = (None, False)
+
+
+def rofi_bin():
+    """The rofi that hotrofi runs: the one hotrofi build rofi made, if it is there, else the system's."""
+    return PATCHED if os.access(PATCHED, os.X_OK) else "rofi"
 
 
 def plugin():
@@ -150,11 +157,11 @@ def plugin():
     Asked again only when rofi or the plugin changed."""
     global _plugin
     try:
-        now = [os.stat(f).st_mtime_ns for f in (PLUGINS + "/libhotrofi-apps.so", PLUGINS + "/libhotrofi-windows.so", shutil.which("rofi") or "")]
+        now = [os.stat(f).st_mtime_ns for f in (PLUGINS + "/libhotrofi-apps.so", PLUGINS + "/libhotrofi-windows.so", shutil.which(rofi_bin()) or "")]
     except OSError:
         return False
     if _plugin[0] != now:
-        r = subprocess.run(["rofi", "-help"], capture_output=True, stdin=subprocess.DEVNULL, env=environ())
+        r = subprocess.run([rofi_bin(), "-help"], capture_output=True, stdin=subprocess.DEVNULL, env=environ())
         _plugin = (now, b"hotrofi-windows" in r.stdout and b"hotrofi-apps" in r.stdout)
     return _plugin[1]
 
@@ -187,7 +194,7 @@ def rofi(c):
 def common(c):
     # programs get a scope of their own: not part of hotrofid's service (its memory, its end)
     scope = "systemd-run --user --scope --quiet --collect --slice=app.slice -- " if os.path.isdir("/run/systemd/system") else ""
-    return ["rofi", "-config", CONF + "/config.rasi", "-terminal", c["programs"]["terminal"],
+    return [rofi_bin(), "-config", CONF + "/config.rasi", "-terminal", c["programs"]["terminal"],
             "-theme-str", "configuration { drun { gio-launch: false; } }",    # else rofi 2 ignores run-command
             "-run-command", scope + "{cmd}", "-run-shell-command", scope + "{terminal} -e {cmd}"]
 
@@ -256,6 +263,8 @@ def shell(c):
 def main(a):
     if a == ["plugin"]:
         sys.exit(not plugin())
+    if a == ["rofi-bin"]:
+        return print(rofi_bin())
     if a[:1] == ["rule"] and len(a) == 4 and a[1] in ("programs", "windows") and a[3] in ("hide", "last", "show"):
         try:
             return set_rule(*a[1:])
@@ -279,7 +288,7 @@ def main(a):
         sys.stdout.write(shell(c))
     elif a == ["rofi"]:
         files()
-        os.execvpe("rofi", rofi(c), environ(c))
+        os.execvpe(rofi_bin(), rofi(c), environ(c))
     elif a[:1] == ["get"] and len(a) == 2:
         print(c[a[1]])
     elif a != ["check"]:

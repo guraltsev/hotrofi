@@ -131,8 +131,10 @@ Build rofi-calc and the list plugin again, into ~/.local/lib/hotrofi: after an u
 of rofi breaks the calculator or the lists.
 
 With rofi: download rofi 2.1.0, apply hotrofi's patches (patches/rofi/) and install it
-into ~/.local/lib/hotrofi/rofi. Nothing runs that rofi yet. Needs git, meson, ninja,
-bison, flex and the headers it names when they are missing.
+into ~/.local/lib/hotrofi/rofi; then the plugins again, for it. hotrofi runs that rofi
+from then on: the box waits loaded and opens on the screen that is active at the key.
+uninstall removes it. Needs git, meson, ninja, bison, flex and the headers it names
+when they are missing.
 
 Examples:
   hotrofi build
@@ -208,17 +210,21 @@ ask_packages() {
     missing=$(bash "$1" --missing)
     [[ -z $missing ]] || die "still missing: $missing; nothing else was changed"
 }
+# The rofi that hotrofi runs (hotrofi build rofi, or the system's), and where its headers are
+rofi_bin() { [[ -x $plugins/rofi/bin/rofi ]] && echo "$plugins/rofi/bin/rofi" || echo rofi; }
+rofi_pc() { local d; for d in "$plugins"/rofi/lib*/pkgconfig; do [[ -e $d/rofi.pc ]] && printf '%s:' "$d"; done; }
+
 # Can rofi load rofi-calc? (a system package, or the one built here)
 calc_ok() {
     local out     # not "rofi | grep -q": grep stops early, rofi dies of SIGPIPE and pipefail calls it a failure
-    out=$(ROFI_PLUGIN_PATH=$plugins rofi -help 2>/dev/null | tr -d '\0') || true
+    out=$(ROFI_PLUGIN_PATH=$plugins "$(rofi_bin)" -help 2>/dev/null | tr -d '\0') || true
     [[ $out =~ [[:space:]]\+?calc\ \(external\) ]]
 }
 
 build_calc() {
     local src=${XDG_CACHE_HOME:-$HOME/.cache}/hotrofi/rofi-calc
     for c in git meson pkg-config cc; do command -v $c >/dev/null || die "cannot build rofi-calc: $c is missing"; done
-    pkg-config --exists rofi || die "cannot build rofi-calc: rofi's headers are missing (rofi-devel)"
+    PKG_CONFIG_PATH=$(rofi_pc)${PKG_CONFIG_PATH-} pkg-config --exists rofi || die "cannot build rofi-calc: rofi's headers are missing (rofi-devel)"
     say "Building rofi-calc $CALC_TAG"
     rm -rf "$src"; mkdir -p "$(dirname "$src")"
     git init -q "$src"
@@ -226,7 +232,7 @@ build_calc() {
     git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
     [[ $(git -C "$src" rev-parse HEAD) == "$CALC_COMMIT" ]] ||
         die "rofi-calc $CALC_TAG is not the commit this repo expects; not building it"
-    meson setup -Dbuildtype=release "$src/build" "$src" >"$src.log" 2>&1 && meson compile -C "$src/build" >>"$src.log" 2>&1 ||
+    PKG_CONFIG_PATH=$(rofi_pc)${PKG_CONFIG_PATH-} meson setup -Dbuildtype=release "$src/build" "$src" >"$src.log" 2>&1 && meson compile -C "$src/build" >>"$src.log" 2>&1 ||
         { tail -20 "$src.log" >&2; die "the build failed; full log: $src.log"; }
     install -D -m 755 "$src/build/src/libcalc.so" "$plugins/libcalc.so"
     calc_ok || die "built, but rofi does not load $plugins/libcalc.so (try: ROFI_PLUGIN_PATH=$plugins rofi -help)"
@@ -267,6 +273,7 @@ build_rofi() {
 plugin_ok() { "$repo/bin/hotrofi_conf.py" plugin; }
 build_plugin() {
     for c in pkg-config cc; do command -v $c >/dev/null || die "cannot build the list plugin: $c is missing"; done
+    local -x PKG_CONFIG_PATH=$(rofi_pc)${PKG_CONFIG_PATH-}
     pkg-config --exists rofi gio-2.0 cairo || die "cannot build the list plugin: headers are missing (rofi-devel, glib2-devel, cairo-devel)"
     say "Building the list plugin"
     mkdir -p "$plugins"
@@ -381,6 +388,8 @@ cmd_doctor() {
     opt "wl-copy (calculator: copy)" wl-copy
     opt "plocate (files)" plocate
     opt "kcmshell6 (settings)" kcmshell6
+    if [[ $(rofi_bin) != rofi ]]; then say "ok    rofi with hotrofi's patches: the box opens where the key was pressed"
+    else say "-     rofi with hotrofi's patches: hotrofi build rofi"; fi
     return $bad
 }
 
@@ -422,7 +431,9 @@ case $cmd in
     uninstall) no_args "$@"; cmd_uninstall ;;
     build)     case $#:${2-} in
                    1:) build_calc; build_plugin ;;
-                   2:rofi) build_rofi ;;
+                   2:rofi) build_rofi; build_plugin
+                           calc_ok || ( build_calc ) || warn "the calculator does not work with this rofi until rofi-calc builds"
+                           say "hotrofi runs it now; for the service: systemctl --user restart hotrofi" ;;
                    *) usage_error build "build takes nothing, or rofi" ;;
                esac ;;
     config)    no_args "$@"; "$repo/bin/hotrofi_conf.py" files; say "$conf/config.toml   what hotrofi does"
