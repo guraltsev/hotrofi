@@ -30,6 +30,14 @@ key = "Meta"
 #   "on"     it stays, with its shortcuts, except a key that you give to hotrofi above.
 krunner = "off"
 
+# The screen the box opens on, when there are several.
+#   "window"   the screen of the window that has the focus
+#   "mouse"    the screen with the mouse pointer
+#   "DP-1"     always this screen, by its name: "kscreen-doctor -o" lists them. One that is not
+#              connected leaves it to KDE.
+# Other desktops than KDE Plasma: "window" and "mouse" leave it to the desktop.
+screen = "window"
+
 # --- The tabs ----------------------------------------------------------------------------------------
 
 # The tabs of the box, from left to right. Ctrl+Tab goes to the next, Ctrl+Shift+Tab to the one before;

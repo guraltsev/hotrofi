@@ -9,6 +9,10 @@ that we write the open windows to rows/windows, for plugin/hotrofi.c. When that 
 is loaded. Without the plugin, Windows is the gate, and what comes after it reads prepared lists (rows/).
 
 The key comes from KWin over D-Bus, with no program started in between. SIGUSR1 does the same.
+
+rofi takes its screen when it starts, so the waiting one is started for the screen the box should open on. A KWin
+script (system/kwin-screens.js) tells us where the focused window and the mouse are; when that screen changes, the
+waiting rofi is replaced.
 """
 import errno, os, signal, subprocess, sys, time
 sys.dont_write_bytecode = True
@@ -25,9 +29,12 @@ except (ImportError, AttributeError):
 
 RUN, ROWS = cf.RUN, os.path.join(cf.RUN, "rows")
 WINDOWS = os.path.join(ROWS, "windows")
-GATE, PID, OWN = (os.path.join(RUN, n) for n in ("gate", "rofi.pid", "hotrofid.pid"))
+GATE, PID, OWN, JS = (os.path.join(RUN, n) for n in ("gate", "rofi.pid", "hotrofid.pid", "kwin-screens.js"))
 OTHER = os.path.join(GLib.get_user_runtime_dir(), "rofi.pid")      # rofis that modules start
 ACTION = ["hotrofi", "open", "Hotrofi", "Open hotrofi"]            # also in system/kde-key
+SCRIPT = "hotrofi-screens"                                         # the KWin script's name in KWin
+IFACE = """<node><interface name="org.hotrofi.Daemon"><method name="Screens">
+<arg type="s" name="window" direction="in"/><arg type="s" name="mouse" direction="in"/></method></interface></node>"""
 
 
 def log(*a):
@@ -46,6 +53,9 @@ class Daemon:
         self.filling = {}           # module: the process that makes its list
         self.again = set()          # ... and those to make once more after that
         self.env = cf.environ()
+        self.screens = {"window": "", "mouse": ""}   # from the KWin script; "" = not known
+        self.on = ""                # the screen the waiting rofi was started for
+        self.moved = 0              # timer
 
     # --- settings ---
     def settings(self):
@@ -146,7 +156,8 @@ class Daemon:
         if os.path.exists(WINDOWS):
             os.unlink(WINDOWS)
         self.shown, self.closing = 0.0, False
-        self.rofi = subprocess.Popen([*cf.rofi(self.conf), "-pid", PID], env={**cf.environ(self.conf), "HOTROFI_GATE": cf.gate(self.conf)},
+        self.on = self.screen()
+        self.rofi = subprocess.Popen([*cf.rofi(self.conf), "-pid", PID, *(["-m", self.on] if self.on else [])], env={**cf.environ(self.conf), "HOTROFI_GATE": cf.gate(self.conf)},
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
         self.fill()
         GLib.timeout_add(300, self.prime)
@@ -243,6 +254,9 @@ class Daemon:
             if not self.rofi and self.respawn:                      # failing: try now
                 GLib.source_remove(self.respawn)
                 self.load()
+            elif self.rofi and self.on != self.screen():            # pressed before it was replaced
+                self.discard()
+                self.load()
             if not self.open_gate():
                 self.poll_gate()
         return GLib.SOURCE_CONTINUE
@@ -259,6 +273,47 @@ class Daemon:
             return True
         except (OSError, ValueError):
             return False
+
+    # --- the screen ---
+    def screen(self):
+        """The screen the box opens on, by its name; "" leaves it to KWin."""
+        s = self.conf["screen"]
+        return self.screens[s] if s in self.screens else s
+
+    def reported(self, conn, sender, path, iface, method, args, call):
+        """The KWin script: the screens of the focused window and of the mouse."""
+        self.screens["window"], self.screens["mouse"] = args.unpack()
+        call.return_value(None)
+        if self.rofi and not self.shown and not self.want and self.on != self.screen():
+            if self.moved:                                          # the mouse crossing several: the last one
+                GLib.source_remove(self.moved)
+            self.moved = GLib.timeout_add(150, self.move)
+
+    def move(self):
+        """Replace the waiting rofi with one on the screen the box opens on now."""
+        self.moved = 0
+        if self.rofi and not self.shown and not self.want and self.on != self.screen():
+            self.discard()
+            self.load()
+        return GLib.SOURCE_REMOVE
+
+    def kwin(self, *_):
+        """Load the KWin script, in place of one that is there (from a hotrofid before this one)."""
+        with open(cf.REPO + "/system/kwin-screens.js") as f:
+            js = f.read().replace("HOTROFID", self.bus.get_unique_name())
+        with open(JS, "w") as f:
+            f.write(js)
+        try:
+            self.scripting("unloadScript", "(s)", SCRIPT)
+            self.scripting("loadScript", "(ss)", JS, SCRIPT)
+            self.scripting("start", "()")
+        except GLib.Error as e:
+            log("KWin did not load the script:", e.message)
+
+    def scripting(self, method, sig, *args):
+        """Call KWin's scripting service. GLib.Error if KWin does not answer."""
+        return self.bus.call_sync("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", method, GLib.Variant(sig, args),
+                                  None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
 
     # --- when the waiting rofi is out of date ---
     def reload_soon(self, why):
@@ -305,6 +360,8 @@ class Daemon:
                                   "/component/hotrofi", None, 0,
                                   lambda *a: a[5].unpack()[:2] == ("hotrofi", "open") and self.toggle())
         Gio.bus_watch_name_on_connection(self.bus, "org.kde.kglobalaccel", 0, self.claim, None)
+        self.bus.register_object("/hotrofid", Gio.DBusNodeInfo.new_for_xml(IFACE).interfaces[0], self.reported, None, None)
+        Gio.bus_watch_name_on_connection(self.bus, "org.kde.KWin", 0, self.kwin, None)
 
     def claim(self, *_):
         """Tell KDE we are there; it keeps the key that was saved (flag 2: present, use the saved key)."""
@@ -322,7 +379,11 @@ class Daemon:
     def quit(self, *_):
         if self.rofi and not self.shown:
             self.discard()
-        for f in (GATE, OWN):
+        try:
+            self.scripting("unloadScript", "(s)", SCRIPT)
+        except GLib.Error:
+            pass
+        for f in (GATE, OWN, JS):
             if os.path.exists(f):
                 os.unlink(f)
         self.loop.quit()

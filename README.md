@@ -137,7 +137,7 @@ In `~/.config/hotrofi`, made from `defaults/` when missing. The comments inside 
 
 | File                    | What                                                                          |
 |-------------------------|-------------------------------------------------------------------------------|
-| `config.toml`           | the key, KRunner, tabs, keywords, folders, search engines, terminal           |
+| `config.toml`           | the key, KRunner, the screen, tabs, keywords, folders, search engines, terminal |
 | `config.rasi`           | rofi's own options: matching, sorting, keys inside the box                    |
 | `theme.rasi`, `colors/` | the look; `theme-dot.rasi` is another, with a dot for windows (`@theme` in `config.rasi`) |
 | `rules.toml`            | what is hidden or put last; written by the Shift+Enter menu                   |
@@ -189,6 +189,9 @@ does not index your files: Files uses plocate's index. Outside the repository it
   is loaded by then. KWin tells hotrofid about the key over D-Bus, so no program starts. The waiting rofi is
   replaced when programs, settings or screens change, and after sleep. Without the service, `hotrofi open`
   starts an ordinary rofi.
+- **The screen**: rofi takes its screen when it starts, long before the key. A KWin script
+  (`system/kwin-screens.js`) tells hotrofid where the focused window and the mouse are, and the waiting rofi is
+  replaced when the screen it should open on changes (`screen` in `config.toml`).
 - **Windows** come from KWin's D-Bus service for KRunner, as KWin has no protocol for rofi's own window mode.
   They are known only when the key is pressed, and rofi cannot change a loaded script's rows. So Apps and
   Windows are a plugin (`plugin/hotrofi.c`) that reads them when rofi counts its rows to draw. Programs come

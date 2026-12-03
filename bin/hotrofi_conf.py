@@ -97,6 +97,8 @@ def _load():
         raise Bad(f"config.toml: {e}")
     if c["krunner"] not in ("on", "off"):
         raise Bad('krunner: should be "on" or "off"')
+    if not c["screen"].strip():
+        raise Bad('screen: should be "window", "mouse" or the name of a screen')
     if c["apps"]["windows"] not in ("first", "last", "off"):
         raise Bad('apps.windows: should be "first", "last" or "off"')
     if not c["tabs"] or len(set(c["tabs"])) != len(c["tabs"]):
