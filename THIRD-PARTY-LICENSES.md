@@ -8,7 +8,7 @@ and so that they are present should rofi-calc or rofi ever be distributed togeth
 | Software | How hotrofi uses it | License |
 |---|---|---|
 | [rofi-calc](https://github.com/svenstaro/rofi-calc) v2.5.1 | `hotrofi install` downloads its source (commit `10b5e69efa95148a0d85e1c6c62e67c8289ee50c`) and builds it on the user's computer, unless the system has it | MIT, below |
-| [rofi](https://github.com/davatorium/rofi) | a program of the system; `plugin/hotrofi.c` is built against its headers | MIT, below |
+| [rofi](https://github.com/davatorium/rofi) | a program of the system; `plugin/hotrofi.c` is built against its headers. `hotrofi build rofi` downloads its source (2.1.0, commit `bbd896bf4738427f01f878b0e1a647a32f34f659`), applies `patches/rofi/` and builds it on the user's computer | MIT, below |
 | [libqalculate](https://github.com/Qalculate/libqalculate) (qalc) | a program of the system, run by rofi-calc | GPL, version 2 or later |
 | GLib, cairo | libraries of the system, linked dynamically by the plugins | LGPL 2.1 or later; cairo: LGPL 2.1 or MPL 1.1 |
 

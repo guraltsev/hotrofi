@@ -1,0 +1,201 @@
+rofi -wayland-late-surface: on Wayland, create the surface only once the modes are loaded, just before rofi
+first draws, instead of at startup. Without -m, the compositor then places rofi on the output that is active at
+that moment. Without the option, rofi creates its surface where it always did.
+
+Against rofi 2.1.0. hotrofi applies it in `hotrofi build rofi`; see _docs/design/001-patched-rofi.md.
+
+diff --git a/config/config.c b/config/config.c
+index ac2acfe..1e8cf61 100644
+--- a/config/config.c
++++ b/config/config.c
+@@ -93,6 +93,11 @@ Settings config = {
+      * `background`, `bottom`, `top`, `overlay`. The default layer is `overlay`.
+      */
+     .wayland_layer = "overlay",
++    /**
++     * On Wayland, create the surface only once the modes are loaded, just
++     * before the first draw, so the compositor picks the output then.
++     */
++    .wayland_late_surface = FALSE,
+     /** Y offset */
+     .y_offset = 0,
+     /** X offset */
+diff --git a/doc/rofi.1.markdown b/doc/rofi.1.markdown
+index 2d9a296..c6f3016 100644
+--- a/doc/rofi.1.markdown
++++ b/doc/rofi.1.markdown
+@@ -185,6 +185,13 @@ The X server to contact. Default is `$DISPLAY`.
+ On Wayland, specifies the layer where rofi is rendered. Available layers are
+ `background`, `bottom`, `top`, `overlay`. The default layer is `overlay`.
+ 
++`-wayland-late-surface`
++
++On Wayland, create the surface only once the modes are loaded, just before
++**rofi** first draws, instead of at startup. Without `-m`, the compositor then
++places **rofi** on the output that is active at that moment, not at startup.
++This matters when loading the modes takes long, or waits on something.
++
+ `-dmenu`
+ 
+ Run **rofi** in dmenu mode. This allows for interactive scripts.
+diff --git a/include/settings.h b/include/settings.h
+index d6c5f26..3d40922 100644
+--- a/include/settings.h
++++ b/include/settings.h
+@@ -225,6 +225,8 @@ typedef struct {
+   gboolean enable_imdkit;
+   /** Fallback icon theme setting. */
+   char *fallback_icon_themes;
++  /** Wayland: create the surface only once the modes are loaded */
++  unsigned int wayland_late_surface;
+ } Settings;
+ 
+ /** Default number of lines in the list view */
+diff --git a/include/wayland-internal.h b/include/wayland-internal.h
+index 5c844b9..1be9c20 100644
+--- a/include/wayland-internal.h
++++ b/include/wayland-internal.h
+@@ -91,6 +91,8 @@ typedef struct {
+   clipboard_data clipboards[2];
+ 
+   uint32_t layer_width;
++  /** fullscreen asked for, maybe before the surface existed */
++  gboolean fullscreen;
+   uint32_t layer_height;
+ 
+   struct zwp_text_input_manager_v3 *text_input_manager;
+diff --git a/source/rofi.c b/source/rofi.c
+index 9c5695b..ed270cc 100644
+--- a/source/rofi.c
++++ b/source/rofi.c
+@@ -198,10 +198,36 @@ static void teardown(int pfd) {
+   // Cleanup pid file.
+   remove_pid_file(pfd);
+ }
++/** TRUE once display_late_setup() has run. */
++static gboolean late_setup_done = FALSE;
++
++/**
++ * Create the surface, once.
++ *
++ * @returns FALSE when it failed; the main loop is then told to quit.
++ */
++static gboolean late_setup(void) {
++  if (late_setup_done) {
++    return TRUE;
++  }
++  late_setup_done = TRUE;
++  if (!display_late_setup()) {
++    g_warning("Failed to properly finish display setup");
++    rofi_set_return_code(EXIT_FAILURE);
++    g_main_loop_quit(main_loop);
++    return FALSE;
++  }
++  TICK_N("Setup late Display");
++  return TRUE;
++}
++
+ static void run_mode_index(ModeMode mode) {
+   // Otherwise check if requested mode is enabled.
+   for (unsigned int i = 0; i < num_modes; i++) {
+     if (!mode_init(modes[i])) {
++      if (!late_setup()) {
++        return;
++      }
+       GString *str = g_string_new("Failed to initialize the mode: ");
+       g_string_append(str, mode_get_name(modes[i]));
+       g_string_append(str, "\n");
+@@ -215,6 +241,10 @@ static void run_mode_index(ModeMode mode) {
+   if (rofi_view_get_active() != NULL) {
+     return;
+   }
++  // The modes are loaded: with -wayland-late-surface, the surface comes now.
++  if (!late_setup()) {
++    return;
++  }
+   curr_mode = mode;
+   RofiViewState *state =
+       rofi_view_create(modes[mode], config.filter, 0, process_result);
+@@ -838,6 +868,9 @@ static gboolean main_loop_signal_handler_int(G_GNUC_UNUSED gpointer data) {
+   return G_SOURCE_CONTINUE;
+ }
+ static void show_error_dialog(void) {
++  if (!late_setup()) {
++    return;
++  }
+   GString *emesg =
+       g_string_new("The following errors were detected when starting rofi:\n");
+   GList *iter = g_list_first(list_of_error_msgs);
+@@ -864,6 +897,14 @@ static gboolean startup(G_GNUC_UNUSED gpointer data) {
+   char *msg = NULL;
+   MenuFlags window_flags = MENU_NORMAL;
+ 
++  // With -wayland-late-surface, only -show waits with the surface until its
++  // modes are loaded (run_mode_index); dmenu and -e need it now.
++  if (!(rofi_is_in_dmenu_mode == FALSE && find_arg("-e") < 0 &&
++        find_arg("-show") >= 0) &&
++      !late_setup()) {
++    return G_SOURCE_REMOVE;
++  }
++
+   if (find_arg("-normal-window") >= 0) {
+     window_flags |= MENU_NORMAL_WINDOW;
+   }
+@@ -1360,12 +1401,12 @@ int main(int argc, char *argv[]) {
+   textbox_setup();
+   TICK_N("Text box setup");
+ 
+-  if (!display_late_setup()) {
+-    g_warning("Failed to properly finish display setup");
++  // With -wayland-late-surface, startup() decides when the surface is made.
++  gboolean late = config.wayland_late_surface && config.backend == DISPLAY_WAYLAND;
++  if (!late && !late_setup()) {
+     cleanup();
+     return EXIT_FAILURE;
+   }
+-  TICK_N("Setup late Display");
+ 
+   rofi_theme_set_disp_scale_func(display_scale);
+   rofi_theme_parse_process_conditionals();
+diff --git a/source/wayland/display.c b/source/wayland/display.c
+index 56fa9a0..ad742fc 100644
+--- a/source/wayland/display.c
++++ b/source/wayland/display.c
+@@ -2008,6 +2008,10 @@ static gboolean wayland_display_late_setup(void) {
+     }
+   }
+ 
++  if (wayland->fullscreen) {
++    zwlr_layer_surface_v1_set_exclusive_zone(wayland->wlr_surface, -1);
++  }
++
+   wl_surface_add_listener(wayland->surface, &wayland_surface_interface,
+                           wayland);
+   wl_surface_commit(wayland->surface);
+@@ -2199,6 +2203,7 @@ static void wayland_get_clipboard_data(int cb_type, ClipboardCb callback,
+ }
+ 
+ static void wayland_set_fullscreen_mode(void) {
++  wayland->fullscreen = TRUE;
+   if (!wayland->wlr_surface) {
+     return;
+   }
+diff --git a/source/xrmoptions.c b/source/xrmoptions.c
+index 4f13348..07d6b57 100644
+--- a/source/xrmoptions.c
++++ b/source/xrmoptions.c
+@@ -110,6 +110,14 @@ static XrmOption xrmOptions[] = {
+         "On Wayland, specifies the layer where rofi is rendered. "
+         "Available layers are background, bottom, top, overlay.",
+     },
++    {
++        xrm_Boolean,
++        CONFIG_DEFAULT,
++        "wayland-late-surface",
++        {.num = &config.wayland_late_surface},
++        NULL,
++        "On Wayland, create the surface only once the modes are loaded.",
++    },
+     {
+         xrm_SNumber,
+         CONFIG_DEFAULT,

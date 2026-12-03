@@ -52,7 +52,7 @@ for a in "install --ff --help" "install --no-sudo -h" "new --help" "open -h"; do
 done
 usage_err() { out=$(clean ./hotrofi "$@" 2>&1); eq "usage error: $*" "$?" 2; has "usage error: $*: points to help" "$out" "hotrofi help"; }
 usage_err install --nope; usage_err install --ff --nope; usage_err list x; usage_err doctor -v; usage_err uninstall now
-usage_err build x; usage_err config x; usage_err detect x; usage_err daemon x; usage_err new a b; usage_err help nope; usage_err nope
+usage_err build x; usage_err build rofi x; usage_err config x; usage_err detect x; usage_err daemon x; usage_err new a b; usage_err help nope; usage_err nope
 eq "help and usage errors write nothing" "$(find "$E" -mindepth 1 | sed "s#$E/##" | sort | paste -sd' ')" "home run"
 eq "... and run nothing" "$(cat "$LOG")" ""
 

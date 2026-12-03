@@ -1,0 +1,57 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Gennady Uraltsev
+# hotrofi build rofi, and what its two patches do, against a real KWin with two screens and no display: the box
+# waits loaded until SIGUSR1, and is placed on the screen that is active then. Downloads rofi; about a minute.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+if [[ ${1-} != inside ]]; then exec timeout 300 dbus-run-session -- "$PWD/tests/rofi" inside 2> >(grep -v dbus-daemon >&2); fi
+T=$(mktemp -d -p "${XDG_RUNTIME_DIR:-/tmp}" rrXXX)
+export XDG_RUNTIME_DIR=$T/r HOME=$T/h XDG_CONFIG_HOME=$T/h/.config XDG_DATA_HOME=$T/h/.local/share \
+       XDG_STATE_HOME=$T/h/.local/state XDG_CACHE_HOME=$T/h/.cache
+mkdir -p -m 700 "$XDG_RUNTIME_DIR"; unset DISPLAY WAYLAND_DISPLAY
+n=0 bad=0
+eq() { n=$((n+1)); [[ $2 == "$3" ]] || { bad=$((bad+1)); printf 'FAIL %s\n  got:  %s\n  want: %s\n' "$1" "$2" "$3"; }; }
+
+./hotrofi build rofi >"$T/build.log" 2>&1; eq "build rofi" $? 0
+R=$HOME/.local/lib/hotrofi/rofi/bin/rofi
+help=$("$R" -help 2>/dev/null | tr -d '\0')
+eq "has -wayland-late-surface" "$([[ $help == *wayland-late-surface* ]]; echo $?)" 0
+eq "has -wait-for-signal" "$([[ $help == *-wait-for-signal* ]]; echo $?)" 0
+
+kwin_wayland --virtual --output-count 2 --socket wl-r >"$T/kwin.log" 2>&1 & K=$!
+for _ in {1..50}; do busctl --user status org.kde.KWin >/dev/null 2>&1 && break; sleep 0.2; done; sleep 1
+export WAYLAND_DISPLAY=wl-r
+konsole --separate >/dev/null 2>&1 & KP=$!; sleep 3
+# a KWin script, run once: each needs a name of its own, or KWin keeps the one it has
+scripts=0
+kwin() { scripts=$((scripts+1)); echo "$1" >"$T/k$scripts.js"
+         busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript ss "$T/k$scripts.js" "k$scripts" >/dev/null
+         busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting start; sleep 1; }
+to_screen() { kwin "var w = workspace.windowList().filter(function (x) { return /konsole/.test(x.resourceClass); })[0];
+                    workspace.sendClientToScreen(w, workspace.screens[$1]); workspace.activeWindow = w;"; }
+# from rofi's Wayland log: how many frames it drew, and the screen its window entered last
+frames() { grep -c 'attach(wl_buffer' "$1"; }
+screen() { awk '/wl_output#[0-9]+\.name\(/ { match($0, /wl_output#[0-9]+/); id = substr($0, RSTART, RLENGTH)
+                                            match($0, /"[^"]*"/); name[id] = substr($0, RSTART + 1, RLENGTH - 2) }
+                /wl_surface#[0-9]+\.enter\(wl_output/ { match($0, /wl_output#[0-9]+/); on = name[substr($0, RSTART, RLENGTH)] }
+                END { print on }' "$1"; }
+
+for late in "" -wayland-late-surface; do
+    what=${late:-without -wayland-late-surface}
+    to_screen 0
+    WAYLAND_DEBUG=1 "$R" $late -wait-for-signal -show drun 2>"$T/r.log" & P=$!; sleep 2
+    to_screen 1
+    eq "$what: loaded, nothing drawn before the signal" "$(frames "$T/r.log")" 0
+    kill -USR1 $P; sleep 1
+    eq "$what: drawn after the signal" "$(( $(frames "$T/r.log") > 0 ))" 1
+    want=Virtual-0; [[ -n $late ]] && want=Virtual-1
+    eq "$what: on the screen active when $([[ -n $late ]] && echo shown || echo started)" "$(screen "$T/r.log")" $want
+    kill -USR1 $P; sleep 0.3; eq "$what: a second signal is ignored" "$(kill -0 $P 2>/dev/null && echo running)" running
+    kill $P; wait $P 2>/dev/null
+done
+WAYLAND_DEBUG=1 "$R" -wait-for-signal -show drun 2>"$T/r.log" & P=$!; sleep 0.05; kill -USR1 $P; sleep 2
+eq "a signal while loading: shown once loaded" "$(( $(frames "$T/r.log") > 0 ))" 1; kill $P; wait $P 2>/dev/null
+
+kill $KP $K; wait $K 2>/dev/null; rm -rf "$T"
+echo "$n checks, $bad failed"; (( bad == 0 ))
