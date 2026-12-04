@@ -22,12 +22,12 @@ who() { busctl --user --json=short call org.kde.kglobalaccel /kglobalaccel org.k
 META=16777250 ALTSPACE=134217760 METASPACE=268435488
 start 1
 eq "before" "$(who $META)" org.kde.krunner.desktop
-./hotrofi install --no-packages; eq install $? 0
+./hotrofi install --no-packages --no-rofi; eq install $? 0
 eq "Meta is ours" "$(who $META)" hotrofi
 eq "saved" "$(kreadconfig6 --file kglobalshortcutsrc --group hotrofi --key open)" "Meta,none,Open hotrofi"
 eq "KRunner off: no Alt+Space" "$(who $ALTSPACE)" ""
 eq "masked" "$(grep -c "mask plasma-krunner" "$T/sc")" 1
-./hotrofi install --no-packages >/dev/null; eq "again" "$(who $META)" hotrofi
+./hotrofi install --no-packages --no-rofi >/dev/null; eq "again" "$(who $META)" hotrofi
 mkdir -p "$XDG_DATA_HOME/applications"
 # the daemon, with the real rofi
 rm "$T/bin/rofi"; L=$T/daemon.log

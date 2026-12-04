@@ -148,7 +148,10 @@ _plugin = (None, False)
 
 
 def rofi_bin():
-    """The rofi that hotrofi runs: the one hotrofi build rofi made, if it is there, else the system's."""
+    """The rofi that hotrofi runs: the one hotrofi build rofi made, if it is there, else the system's.
+    That one is built for Wayland only, so an X11 session keeps the system's."""
+    if os.environ.get("XDG_SESSION_TYPE") == "x11":
+        return "rofi"
     return PATCHED if os.access(PATCHED, os.X_OK) else "rofi"
 
 

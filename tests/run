@@ -20,7 +20,7 @@ fake loginctl 'echo "loginctl $*" >>"$LOG"'
 fake busctl 'echo "busctl $*" >>"$LOG"; [[ $* != *status* ]]'
 fake kbuildsycoca6 'exit 0'
 fake cc 'while [[ $1 != -o ]]; do shift; done; echo so >"$2"'; fake pkg-config 'exit 0'
-fake rofi '[[ $1 == -help ]] && { echo "    • +hotrofi-windows +hotrofi-apps (external)"; echo "    • calc (external)"; seq 100000; }; echo "rofi $*" >>"$LOG"; exit 0'
+fake rofi '[[ $1 == -v ]] && { echo "Version: 2.1.0"; exit; }; [[ $1 == -help ]] && { echo "    • +hotrofi-windows +hotrofi-apps (external)"; echo "    • calc (external)"; seq 100000; }; echo "rofi $*" >>"$LOG"; exit 0'
 n=0 bad=0
 eq() { n=$((n+1)); [[ $2 == "$3" ]] || { bad=$((bad+1)); printf 'FAIL %s\n  got:  %s\n  want: %s\n' "$1" "$2" "$3"; }; }
 has() { n=$((n+1)); [[ $2 == *"$3"* ]] || { bad=$((bad+1)); printf 'FAIL %s\n  got: %s\n  want in it: %s\n' "$1" "$2" "$3"; }; }
@@ -46,6 +46,8 @@ for c in $cmds daemon detect; do
         eq "$a: exit" "$st" 0; has "$a: usage" "$out" "usage: hotrofi $c"; has "$a: example" "$out" "Example"
     done
 done
+has "help install: --no-rofi" "$(./hotrofi install --help)" "--no-rofi"
+has "usage: --no-rofi" "$(./hotrofi help)" "[--no-rofi]"
 for a in "install --ff --help" "install --no-sudo -h" "new --help" "open -h"; do
     out=$(clean ./hotrofi $a 2>&1); eq "$a: exit" "$?" 0
     has "$a: usage" "$out" "usage: hotrofi ${a%% *}"
@@ -64,17 +66,32 @@ out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install <<<n 2>&1)
 has "says the command" "$out" "dnf install meson"; eq "no: no sudo" "$(cat "$LOG")" ""
 out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install </dev/null 2>&1); eq "no answer: no sudo" "$(cat "$LOG")" ""
 out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install --no-sudo <<<y 2>&1); has "--no-sudo: command" "$out" "sudo dnf install meson"; eq "--no-sudo" "$(cat "$LOG")" ""
-out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install <<<y 2>&1); has "yes: sudo" "$(cat "$LOG")" "system/fedora.sh"
+out=$(HOTROFI_OS_RELEASE=$T/os ./hotrofi install --no-rofi <<<y 2>&1); has "yes: sudo" "$(cat "$LOG")" "system/fedora.sh"
 has "refused" "$out" "nothing else was changed"; eq "nothing linked" "$([[ -e $HOME/.local/bin/hotrofi ]]; echo $?)" 1
-fake rpm 'exit 0'; : >"$LOG"; HOTROFI_OS_RELEASE=$T/os ./hotrofi install >/dev/null 2>&1; eq "packages there" $? 0
+fake rpm 'exit 0'; : >"$LOG"; HOTROFI_OS_RELEASE=$T/os ./hotrofi install --no-rofi >/dev/null 2>&1; eq "packages there" $? 0
 eq "packages there: no sudo" "$(grep -c sudo "$LOG")" 0; ./hotrofi uninstall >/dev/null
 rm "$T/bin/rpm" "$T/bin/sudo"
 
-rm "$XDG_CONFIG_HOME/hotrofi/config.toml"; out=$(./hotrofi install --no-packages 2>&1); eq "install" $? 0
+rm "$XDG_CONFIG_HOME/hotrofi/config.toml"; out=$(./hotrofi install --no-packages --no-rofi 2>&1); eq "install" $? 0
 has "config.toml made" "$out" "created $XDG_CONFIG_HOME/hotrofi/config.toml"
 eq "my file stays" "$(cat "$XDG_CONFIG_HOME/hotrofi/theme.rasi")" "/* mine */"
 eq "rofi untouched" "$([[ -e $XDG_CONFIG_HOME/rofi ]]; echo $?)" 1
-./hotrofi install --no-packages >/dev/null 2>&1; eq "install twice" $? 0
+./hotrofi install --no-packages --no-rofi >/dev/null 2>&1; eq "install twice" $? 0
+
+# the patched rofi: not built with --no-rofi; skipped when its stamp is current; a failed build does not stop install
+. <(grep -E '^ROFI_COMMIT=' hotrofi); P=$HOME/.local/lib/hotrofi/rofi
+fake git 'echo "git $*" >>"$LOG"; exit 1'; : >"$LOG"
+out=$(./hotrofi install --no-packages --no-rofi 2>&1); eq "--no-rofi: installs" $? 0; eq "--no-rofi: downloads nothing" "$(grep -cE "fetch|init|clone" "$LOG")" 0
+has "--no-rofi: rofi-calc stays" "$out" "rofi-calc: already there"
+mkdir -p "$P/bin"; cp "$T/bin/rofi" "$P/bin/rofi"; echo "$ROFI_COMMIT $(cat patches/rofi/*.patch | sha256sum | cut -d' ' -f1)" >"$P/.hotrofi-build"
+: >"$LOG"; out=$(./hotrofi install --no-packages 2>&1); eq "stamp current: installs" $? 0
+has "stamp current: nothing to build" "$out" "patched rofi: already there"; eq "stamp current: no download" "$(grep -cE 'fetch|init|clone' "$LOG")" 0
+has "stamp current: plugins stay" "$out" "list plugin: already there"
+echo "other-commit 0" >"$P/.hotrofi-build"; : >"$LOG"; out=$(./hotrofi install --no-packages 2>&1); eq "stale stamp, build fails: installs" $? 0
+has "... and warns" "$out" "was not built: the box uses $P/bin/rofi"; has "... and says where it ends" "$out" "Done."
+eq "... the stamp stays what it was" "$(cat "$P/.hotrofi-build")" "other-commit 0"
+has "doctor: out of date" "$(./hotrofi doctor 2>&1)" "out of date (hotrofi install rebuilds it)"
+rm -rf "$P" "$T/bin/git"
 
 # install, install --ff: a checkout of its own with a local upstream; no network, no packages
 (
@@ -85,42 +102,42 @@ gitq -C "$T/up" init; gitq -C "$T/up" add -A; gitq -C "$T/up" commit -m one
 gitq clone "$T/up" "$T/co"; CO=$T/co
 newer() { echo "$3" >> "$T/up/$2"; gitq -C "$T/up" commit -am "$1"; }
 inst() { out=$(cd / && "$@" 2>&1) && st=0 || st=$?; }
-inst "$CO/hotrofi" install --no-packages; eq "checkout: install" "$st" 0
+inst "$CO/hotrofi" install --no-packages --no-rofi; eq "checkout: install" "$st" 0
 eq "... links the checkout" "$(readlink "$HOME/.local/bin/hotrofi")" "$CO/hotrofi"
 eq "nothing newer, nothing said" "$(grep -c -e newer -e warning <<<"$out")" 0
-inst "$HOME/.local/bin/hotrofi" install --no-packages; eq "install by the link, from anywhere" "$st" 0
-inst "$CO/hotrofi" install --ff --no-packages; has "--ff with nothing new" "$out" "already up to date with origin/main"
+inst "$HOME/.local/bin/hotrofi" install --no-packages --no-rofi; eq "install by the link, from anywhere" "$st" 0
+inst "$CO/hotrofi" install --ff --no-packages --no-rofi; has "--ff with nothing new" "$out" "already up to date with origin/main"
 eq "... installs" "$st" 0
-newer two hotrofi 'say "this is two"'; inst "$CO/hotrofi" install --no-packages
+newer two hotrofi 'say "this is two"'; inst "$CO/hotrofi" install --no-packages --no-rofi
 eq "upstream newer: installs what is there" "$st" 0; eq "... without pulling" "$(grep -c 'this is two' "$CO/hotrofi")" 0
 has "... and says so" "$out" "1 newer commit(s), not in use yet"; has "... which" "$out" "  two"
 has "... and how to get it" "$out" "hotrofi install --ff"
-echo "# mine" >> "$CO/hotrofi"; inst "$CO/hotrofi" install --no-packages
+echo "# mine" >> "$CO/hotrofi"; inst "$CO/hotrofi" install --no-packages --no-rofi
 has "uncommitted changes are pointed out" "$out" "1 file(s) with uncommitted changes; they are in use too"
-: >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages; eq "--ff: local changes in the way" "$st" 1
+: >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages --no-rofi; eq "--ff: local changes in the way" "$st" 1
 has "... says what to do" "$out" "Commit, stash or undo"; eq "... installs nothing" "$(cat "$LOG")" ""
 eq "... and keeps them" "$(tail -n 1 "$CO/hotrofi")" "# mine"
 gitq -C "$CO" checkout -- hotrofi; echo "# mine" >> "$CO/README.md"
-inst "$HOME/.local/bin/hotrofi" install --ff --no-packages; eq "--ff: local changes elsewhere do not matter" "$st" 0
+inst "$HOME/.local/bin/hotrofi" install --ff --no-packages --no-rofi; eq "--ff: local changes elsewhere do not matter" "$st" 0
 has "... pulls" "$out" "pulled 1 commit(s) from origin/main"
 has "... the pulled code installs, with the options" "$out" "this is two"
 eq "... and keeps the local change" "$(tail -n 1 "$CO/README.md")" "# mine"
-gitq -C "$CO" commit -am mine; newer three hotrofi '# three'; : >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages
+gitq -C "$CO" commit -am mine; newer three hotrofi '# three'; : >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages --no-rofi
 eq "--ff: diverged" "$st" 1; has "... says so" "$out" "cannot fast-forward"; eq "... installs nothing" "$(cat "$LOG")" ""
-inst "$CO/hotrofi" install --no-packages; eq "diverged: plain install works" "$st" 0; has "... and says what to solve" "$out" "solve it there"
-mv "$T/up" "$T/up.away"; inst "$CO/hotrofi" install --no-packages; eq "upstream unreachable: installs" "$st" 0
+inst "$CO/hotrofi" install --no-packages --no-rofi; eq "diverged: plain install works" "$st" 0; has "... and says what to solve" "$out" "solve it there"
+mv "$T/up" "$T/up.away"; inst "$CO/hotrofi" install --no-packages --no-rofi; eq "upstream unreachable: installs" "$st" 0
 has "... and says so" "$out" "could not ask upstream"
-: >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages; eq "upstream unreachable: --ff refuses" "$st" 1
+: >"$LOG"; inst "$CO/hotrofi" install --ff --no-packages --no-rofi; eq "upstream unreachable: --ff refuses" "$st" 1
 has "... says why" "$out" "could not ask upstream"; eq "... installs nothing" "$(cat "$LOG")" ""; mv "$T/up.away" "$T/up"
 inst "$CO/hotrofi" install --ff --nope; eq "install: unknown option" "$st" 2
 mkdir "$T/plain"; git -C "$CO" ls-files -z | (cd "$CO" && xargs -0 cp --parents -t "$T/plain")
-inst "$T/plain/hotrofi" install --no-packages; eq "a checkout without git installs" "$st" 0
-inst "$T/plain/hotrofi" install --ff --no-packages; eq "... but --ff refuses" "$st" 1; has "... saying why" "$out" "is not a git repository"
+inst "$T/plain/hotrofi" install --no-packages --no-rofi; eq "a checkout without git installs" "$st" 0
+inst "$T/plain/hotrofi" install --ff --no-packages --no-rofi; eq "... but --ff refuses" "$st" 1; has "... saying why" "$out" "is not a git repository"
 "$T/plain/hotrofi" uninstall >/dev/null 2>&1; rm -rf "$T/plain" "$T/up" "$T/co"
 echo "$n $bad" >"$T/counts"
 )
 read -r n bad <"$T/counts"
-./hotrofi install --no-packages >/dev/null 2>&1; eq "install from this repository again" $? 0
+./hotrofi install --no-packages --no-rofi >/dev/null 2>&1; eq "install from this repository again" $? 0
 
 M=$PWD/modules C=$XDG_CONFIG_HOME/hotrofi/config.toml HOTROFI=$PWD/hotrofi HOTROFI_REPO=$PWD HOTROFI_LIB=$PWD/lib/module.sh XDG_RUNTIME_DIR=$T; export HOTROFI HOTROFI_REPO HOTROFI_LIB XDG_RUNTIME_DIR; export PATH=$HOME/.local/bin:$PATH
 text() { tr '\0\037' '|~' ; }

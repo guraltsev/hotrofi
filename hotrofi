@@ -30,12 +30,12 @@ hotrofi new NAME                  start a module of your own
 hotrofi config                    where the settings are; creates missing files
 hotrofi doctor                    check everything, the settings too
 
-hotrofi install [--ff] [--no-sudo] [--no-packages]
-                                  packages, rofi-calc, settings, service, key; says when
-                                  upstream has newer commits; --ff pulls them first
+hotrofi install [--ff] [--no-sudo] [--no-packages] [--no-rofi]
+                                  packages, patched rofi, rofi-calc, settings, service, key;
+                                  says when upstream has newer commits; --ff pulls them first
 hotrofi uninstall                 service, key, plugin and link away; settings and packages stay
 hotrofi build [rofi]              build the plugins again (after a rofi update);
-                                  rofi: rofi with hotrofi's patches
+                                  rofi: rofi with hotrofi's patches (install does it)
 
 hotrofi help COMMAND              one command in detail, with examples (or: hotrofi COMMAND --help)
 U
@@ -93,11 +93,12 @@ Example:
   hotrofi doctor
 U
     install) cat <<'U' ;;
-usage: hotrofi install [--ff] [--no-sudo] [--no-packages]
+usage: hotrofi install [--ff] [--no-sudo] [--no-packages] [--no-rofi]
 
 Install, or install again after an update, from this checkout (hotrofi runs from it):
-packages, the settings (existing files stay), the link ~/.local/bin/hotrofi, the
-plugins (rofi-calc and the lists), the key and the service.
+packages, rofi with hotrofi's patches (built as you, only when missing or out of date),
+the settings (existing files stay), the link ~/.local/bin/hotrofi, the plugins (rofi-calc
+and the lists, built again whenever rofi was), the key and the service.
 It first asks the checkout's upstream (git fetch, 30 s at most, never a password) and
 at the end says when upstream has newer commits that are not in use yet.
 
@@ -107,6 +108,10 @@ at the end says when upstream has newer commits that are not in use yet.
                   what to solve and changes nothing
   --no-sudo       never run sudo: print the package command for you to run
   --no-packages   do not look at packages at all (e.g. an unsupported system)
+  --no-rofi       do not build rofi with hotrofi's patches; keep the rofi that is there
+                  (the system's if none). Without the patches the box opens on the
+                  screen that was active when the service started. A build that fails
+                  does not stop the install: it says so and goes on with that rofi
 
 Examples:
   ./hotrofi install               the first time, in the checkout
@@ -131,10 +136,11 @@ Build rofi-calc and the list plugin again, into ~/.local/lib/hotrofi: after an u
 of rofi breaks the calculator or the lists.
 
 With rofi: download rofi 2.1.0, apply hotrofi's patches (patches/rofi/) and install it
-into ~/.local/lib/hotrofi/rofi; then the plugins again, for it. hotrofi runs that rofi
-from then on: the box waits loaded and opens on the screen that is active at the key.
-uninstall removes it. Needs git, meson, ninja, bison, flex and the headers it names
-when they are missing.
+into ~/.local/lib/hotrofi/rofi (Wayland only); then the plugins again, for it. hotrofi
+runs that rofi from then on: the box waits loaded and opens on the screen that is active
+at the key. install does this by itself (unless --no-rofi) when it is missing or the
+patches changed; build rofi forces it. uninstall removes it. Needs git, meson, ninja,
+bison, flex, wayland-scanner and the headers it names when they are missing.
 
 Examples:
   hotrofi build
@@ -211,8 +217,14 @@ ask_packages() {
     [[ -z $missing ]] || die "still missing: $missing; nothing else was changed"
 }
 # The rofi that hotrofi runs (hotrofi build rofi, or the system's), and where its headers are
-rofi_bin() { [[ -x $plugins/rofi/bin/rofi ]] && echo "$plugins/rofi/bin/rofi" || echo rofi; }
+# (the patched one is built for Wayland only: an X11 session keeps the system's)
+rofi_bin() { [[ -x $plugins/rofi/bin/rofi && ${XDG_SESSION_TYPE-} != x11 ]] && echo "$plugins/rofi/bin/rofi" || echo rofi; }
 rofi_pc() { local d; for d in "$plugins"/rofi/lib*/pkgconfig; do [[ -e $d/rofi.pc ]] && printf '%s:' "$d"; done; }
+
+# What the patched rofi is built from: the pinned commit and the patches. build_rofi writes it to the stamp.
+rofi_fingerprint() { echo "$ROFI_COMMIT $(cat "$repo"/patches/rofi/*.patch | sha256sum | cut -d' ' -f1)"; }
+# Is the patched rofi there, built from the commit and patches of this checkout?
+rofi_current() { [[ -x $plugins/rofi/bin/rofi && $(cat "$plugins/rofi/.hotrofi-build" 2>/dev/null) == "$(rofi_fingerprint)" ]]; }
 
 # Can rofi load rofi-calc? (a system package, or the one built here)
 calc_ok() {
@@ -239,10 +251,11 @@ build_calc() {
     say "rofi-calc works"
 }
 
-# rofi at ROFI_COMMIT with patches/rofi/*.patch, in order, into $plugins/rofi
+# rofi at ROFI_COMMIT with patches/rofi/*.patch, in order, into $plugins/rofi; the stamp says what it was built from.
+# Wayland only (hotrofi is for Plasma on Wayland): rofi's X11 libraries, startup-notification and IMDKit are not needed.
 build_rofi() {
     local src=${XDG_CACHE_HOME:-$HOME/.cache}/hotrofi/rofi prefix=$plugins/rofi c p missing=()
-    for c in git meson ninja bison flex pkg-config cc; do command -v $c >/dev/null || missing+=("$c"); done
+    for c in git meson ninja bison flex wayland-scanner pkg-config cc; do command -v $c >/dev/null || missing+=("$c"); done
     for p in glib-2.0 gio-unix-2.0 gmodule-2.0 cairo pango pangocairo gdk-pixbuf-2.0 xkbcommon \
              wayland-client wayland-cursor wayland-protocols; do
         pkg-config --exists $p || missing+=("$p (headers)")
@@ -250,23 +263,27 @@ build_rofi() {
     (( ${#missing[@]} == 0 )) || die "cannot build rofi, missing: ${missing[*]}"
     say "Building rofi $ROFI_TAG with hotrofi's patches"
     # the source at the pinned commit, with its submodules
-    rm -rf "$src"; mkdir -p "$(dirname "$src")"
-    git init -q "$src"
-    git -C "$src" fetch -q --depth 1 "$ROFI_URL" "$ROFI_COMMIT"
-    git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    # (each step names its failure: install runs this where set -e does not apply)
+    rm -rf "$src"; mkdir -p "$(dirname "$src")" || die "cannot make $src"
+    git init -q "$src" || die "git init failed"
+    git -C "$src" fetch -q --depth 1 "$ROFI_URL" "$ROFI_COMMIT" || die "could not download rofi $ROFI_TAG"
+    git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD || die "could not check out rofi $ROFI_TAG"
     [[ $(git -C "$src" rev-parse HEAD) == "$ROFI_COMMIT" ]] || die "rofi $ROFI_TAG is not the commit this repo expects; not building it"
     git -C "$src" -c protocol.file.allow=never submodule update -q --init --depth 1 >"$src.log" 2>&1 ||
         { tail -5 "$src.log" >&2; die "could not download rofi's submodules"; }
     for p in "$repo"/patches/rofi/*.patch; do
         git -C "$src" apply "$p" || die "$(basename "$p") does not apply to rofi $ROFI_TAG"
     done
-    meson setup -Dbuildtype=release -Dcheck=disabled --prefix="$prefix" "$src/build" "$src" >>"$src.log" 2>&1 &&
-        meson compile -C "$src/build" >>"$src.log" 2>&1 && meson install -C "$src/build" >>"$src.log" 2>&1 ||
+    # the old stamp goes before the install, so that a failed one never leaves a stamp for a half-replaced rofi
+    meson setup -Dbuildtype=release -Dcheck=disabled -Dxcb=disabled -Dimdkit=false --prefix="$prefix" "$src/build" "$src" >>"$src.log" 2>&1 &&
+        meson compile -C "$src/build" >>"$src.log" 2>&1 && rm -f "$prefix/.hotrofi-build" &&
+        meson install -C "$src/build" >>"$src.log" 2>&1 ||
         { tail -20 "$src.log" >&2; die "the build failed; full log: $src.log"; }
     local opts
     opts=$("$prefix/bin/rofi" -help 2>/dev/null | tr -d '\0') || true
     [[ $opts == *wayland-late-surface* && $opts == *-wait-for-signal* ]] ||
         die "built, but $prefix/bin/rofi does not have the patched options"
+    rofi_fingerprint >"$prefix/.hotrofi-build"
     say "rofi with hotrofi's patches: $prefix/bin/rofi"
 }
 
@@ -319,12 +336,13 @@ stop_service() {
 }
 
 cmd_install() {
-    local packages=1 use_sudo=1 ff=0 sys script opts=()
+    local packages=1 use_sudo=1 ff=0 rofi=1 rebuilt=0 sys script opts=()
     while (( $# )); do
         case $1 in
             --ff) ff=1 ;;
             --no-packages) packages=0; opts+=("$1") ;;
             --no-sudo) use_sudo=0; opts+=("$1") ;;
+            --no-rofi) rofi=0; opts+=("$1") ;;
             *) usage_error install "unknown option $1 (the key and all else: $conf/config.toml)" ;;
         esac; shift
     done
@@ -345,8 +363,13 @@ cmd_install() {
     "$repo/bin/hotrofi_conf.py" files
     "$repo/bin/hotrofi_conf.py" check || die "correct that, then run it again"
     link "$repo/hotrofi" "$bin/hotrofi"
-    if calc_ok; then say "rofi-calc: already there"; else build_calc; fi
-    if plugin_ok && [[ $plugins/libhotrofi-apps.so -nt $repo/plugin/hotrofi.c ]]; then say "list plugin: already there"; else build_plugin; fi
+    # rofi first: rofi-calc and the list plugin are built against the headers of the rofi that runs them
+    if (( ! rofi )); then :
+    elif rofi_current; then say "patched rofi: already there"
+    elif ( build_rofi ); then rebuilt=1
+    else warn "rofi with hotrofi's patches was not built: the box uses $(rofi_bin) and opens on the screen that was active when the service started (log: ${XDG_CACHE_HOME:-$HOME/.cache}/hotrofi/rofi.log; try again: hotrofi install)"; fi
+    if (( ! rebuilt )) && calc_ok; then say "rofi-calc: already there"; else build_calc; fi
+    if (( ! rebuilt )) && plugin_ok && [[ $plugins/libhotrofi-apps.so -nt $repo/plugin/hotrofi.c ]]; then say "list plugin: already there"; else build_plugin; fi
     apply
     start_service
     upstream_hint "$repo"
@@ -388,8 +411,9 @@ cmd_doctor() {
     opt "wl-copy (calculator: copy)" wl-copy
     opt "plocate (files)" plocate
     opt "kcmshell6 (settings)" kcmshell6
-    if [[ $(rofi_bin) != rofi ]]; then say "ok    rofi with hotrofi's patches: the box opens where the key was pressed"
-    else say "-     rofi with hotrofi's patches: hotrofi build rofi"; fi
+    if [[ $(rofi_bin) == rofi ]]; then say "-     rofi with hotrofi's patches: hotrofi install builds it"
+    elif rofi_current; then say "ok    rofi with hotrofi's patches: the box opens where the key was pressed"
+    else say "-     rofi with hotrofi's patches: out of date (hotrofi install rebuilds it)"; fi
     return $bad
 }
 
