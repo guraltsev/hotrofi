@@ -12,6 +12,10 @@ export HOTROFI=$repo/hotrofi HOTROFI_LIB=$repo/lib/module.sh HOTROFI_REPO=$repo
 CALC_URL=https://github.com/svenstaro/rofi-calc.git
 CALC_TAG=v2.5.1
 CALC_COMMIT=10b5e69efa95148a0d85e1c6c62e67c8289ee50c
+# rofi with patches/rofi/ (hotrofi build rofi; _docs/design/001-patched-rofi.md)
+ROFI_URL=https://github.com/davatorium/rofi.git
+ROFI_TAG=2.1.0
+ROFI_COMMIT=bbd896bf4738427f01f878b0e1a647a32f34f659
 
 PROG=hotrofi
 say() { printf '%s\n' "$*"; }
@@ -30,7 +34,8 @@ hotrofi install [--ff] [--no-sudo] [--no-packages]
                                   packages, rofi-calc, settings, service, key; says when
                                   upstream has newer commits; --ff pulls them first
 hotrofi uninstall                 service, key, plugin and link away; settings and packages stay
-hotrofi build                     build the plugins again (after a rofi update)
+hotrofi build [rofi]              build the plugins again (after a rofi update);
+                                  rofi: rofi with hotrofi's patches
 
 hotrofi help COMMAND              one command in detail, with examples (or: hotrofi COMMAND --help)
 U
@@ -120,13 +125,18 @@ Example:
   hotrofi uninstall
 U
     build) cat <<'U' ;;
-usage: hotrofi build
+usage: hotrofi build [rofi]
 
 Build rofi-calc and the list plugin again, into ~/.local/lib/hotrofi: after an update
 of rofi breaks the calculator or the lists.
 
-Example:
+With rofi: download rofi 2.1.0, apply hotrofi's patches (patches/rofi/) and install it
+into ~/.local/lib/hotrofi/rofi. Nothing runs that rofi yet. Needs git, meson, ninja,
+bison, flex and the headers it names when they are missing.
+
+Examples:
   hotrofi build
+  hotrofi build rofi
 U
     daemon) cat <<'U' ;;
 usage: hotrofi daemon
@@ -223,6 +233,37 @@ build_calc() {
     say "rofi-calc works"
 }
 
+# rofi at ROFI_COMMIT with patches/rofi/*.patch, in order, into $plugins/rofi
+build_rofi() {
+    local src=${XDG_CACHE_HOME:-$HOME/.cache}/hotrofi/rofi prefix=$plugins/rofi c p missing=()
+    for c in git meson ninja bison flex pkg-config cc; do command -v $c >/dev/null || missing+=("$c"); done
+    for p in glib-2.0 gio-unix-2.0 gmodule-2.0 cairo pango pangocairo gdk-pixbuf-2.0 xkbcommon \
+             wayland-client wayland-cursor wayland-protocols; do
+        pkg-config --exists $p || missing+=("$p (headers)")
+    done
+    (( ${#missing[@]} == 0 )) || die "cannot build rofi, missing: ${missing[*]}"
+    say "Building rofi $ROFI_TAG with hotrofi's patches"
+    # the source at the pinned commit, with its submodules
+    rm -rf "$src"; mkdir -p "$(dirname "$src")"
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 "$ROFI_URL" "$ROFI_COMMIT"
+    git -C "$src" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    [[ $(git -C "$src" rev-parse HEAD) == "$ROFI_COMMIT" ]] || die "rofi $ROFI_TAG is not the commit this repo expects; not building it"
+    git -C "$src" -c protocol.file.allow=never submodule update -q --init --depth 1 >"$src.log" 2>&1 ||
+        { tail -5 "$src.log" >&2; die "could not download rofi's submodules"; }
+    for p in "$repo"/patches/rofi/*.patch; do
+        git -C "$src" apply "$p" || die "$(basename "$p") does not apply to rofi $ROFI_TAG"
+    done
+    meson setup -Dbuildtype=release -Dcheck=disabled --prefix="$prefix" "$src/build" "$src" >>"$src.log" 2>&1 &&
+        meson compile -C "$src/build" >>"$src.log" 2>&1 && meson install -C "$src/build" >>"$src.log" 2>&1 ||
+        { tail -20 "$src.log" >&2; die "the build failed; full log: $src.log"; }
+    local opts
+    opts=$("$prefix/bin/rofi" -help 2>/dev/null | tr -d '\0') || true
+    [[ $opts == *wayland-late-surface* && $opts == *-wait-for-signal* ]] ||
+        die "built, but $prefix/bin/rofi does not have the patched options"
+    say "rofi with hotrofi's patches: $prefix/bin/rofi"
+}
+
 plugin_ok() { "$repo/bin/hotrofi_conf.py" plugin; }
 build_plugin() {
     for c in pkg-config cc; do command -v $c >/dev/null || die "cannot build the list plugin: $c is missing"; done
@@ -311,6 +352,7 @@ cmd_uninstall() {
     else say "note: run uninstall in a Plasma session to give the key and KRunner back"; fi
     unlink_ours "$repo/hotrofi" "$bin/hotrofi"
     rm -f "$plugins/libcalc.so" "$plugins"/libhotrofi-*.so
+    rm -rf "$plugins/rofi"
     say "Your settings ($conf) and the packages stay."
 }
 
@@ -378,7 +420,11 @@ case $cmd in
     daemon)    no_args "$@"; exec "$repo/bin/hotrofid" ;;
     install)   shift; cmd_install "$@" ;;
     uninstall) no_args "$@"; cmd_uninstall ;;
-    build)     no_args "$@"; build_calc; build_plugin ;;
+    build)     case $#:${2-} in
+                   1:) build_calc; build_plugin ;;
+                   2:rofi) build_rofi ;;
+                   *) usage_error build "build takes nothing, or rofi" ;;
+               esac ;;
     config)    no_args "$@"; "$repo/bin/hotrofi_conf.py" files; say "$conf/config.toml   what hotrofi does"
                say "$conf/config.rasi   rofi's options"; say "$conf/theme.rasi    the look"; say "$conf/rules.toml   what is hidden or put last" ;;
     doctor)    no_args "$@"; cmd_doctor ;;

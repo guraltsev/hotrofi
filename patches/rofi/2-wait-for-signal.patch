@@ -1,0 +1,110 @@
+rofi -wait-for-signal: with -show, load the modes, then wait for SIGUSR1 before showing anything. A signal that
+comes while the modes load shows rofi once they are loaded; later ones are ignored. The signal is handled before the
+pid file of -pid is written. With -wayland-late-surface, the surface is created after the signal.
+
+Against rofi 2.1.0 with 1-wayland-late-surface.patch. hotrofi applies it in `hotrofi build rofi`; see
+_docs/design/001-patched-rofi.md.
+
+diff --git a/doc/rofi.1.markdown b/doc/rofi.1.markdown
+index c6f3016..0bee50b 100644
+--- a/doc/rofi.1.markdown
++++ b/doc/rofi.1.markdown
+@@ -904,6 +904,19 @@ Make **rofi** create a pid file and check this on startup. The pid file
+ prevents multiple **rofi** instances from running simultaneously. This is
+ useful when running **rofi** from a key-binding daemon.
+ 
++`-wait-for-signal`
++
++With `-show`: load the modes, then wait for the signal `SIGUSR1` before
++showing anything. A launcher can start **rofi** ahead of time and have it
++appear without delay when a key is pressed:
++
++    rofi -show drun -wait-for-signal -pid /tmp/rofi.pid &
++    kill -USR1 "$(cat /tmp/rofi.pid)"
++
++A signal that comes while the modes are still loading shows **rofi** as soon
++as they are loaded. Later ones are ignored. With `-pid`, the pid file is
++written only once **rofi** handles the signal: before that, `SIGUSR1` ends it.
++
+ `-replace`
+ 
+ If rofi is already running, based on pid file, try to kill that instance.
+diff --git a/source/rofi.c b/source/rofi.c
+index ed270cc..57bc083 100644
+--- a/source/rofi.c
++++ b/source/rofi.c
+@@ -221,6 +221,14 @@ static gboolean late_setup(void) {
+   return TRUE;
+ }
+ 
++/** -wait-for-signal: the modes are loaded, and the one to show. */
++static gboolean modes_loaded = FALSE;
++static ModeMode waiting_mode = 0;
++/** -wait-for-signal: SIGUSR1 has come. */
++static gboolean signalled = FALSE;
++
++static void show_mode(ModeMode mode);
++
+ static void run_mode_index(ModeMode mode) {
+   // Otherwise check if requested mode is enabled.
+   for (unsigned int i = 0; i < num_modes; i++) {
+@@ -241,7 +249,19 @@ static void run_mode_index(ModeMode mode) {
+   if (rofi_view_get_active() != NULL) {
+     return;
+   }
+-  // The modes are loaded: with -wayland-late-surface, the surface comes now.
++  // -wait-for-signal: loaded; show it when SIGUSR1 comes, or now if it came.
++  if (find_arg("-wait-for-signal") >= 0 && !signalled) {
++    modes_loaded = TRUE;
++    waiting_mode = mode;
++    return;
++  }
++  show_mode(mode);
++}
++
++/** Create and show the view of a loaded mode. */
++static void show_mode(ModeMode mode) {
++  // The modes are loaded and to be shown: with -wayland-late-surface, the
++  // surface comes now.
+   if (!late_setup()) {
+     return;
+   }
+@@ -367,6 +387,9 @@ static void print_main_application_options(int is_term) {
+   print_help_msg("-show", "[mode]",
+                  "Show the mode 'mode' and exit. The mode has to be enabled.",
+                  NULL, is_term);
++  print_help_msg("-wait-for-signal", "",
++                 "With -show: load the modes, then wait for SIGUSR1 to show.",
++                 NULL, is_term);
+   print_help_msg("-no-lazy-grab", "",
+                  "Disable lazy grab that, when fail to grab keyboard, does not "
+                  "block but retry later.",
+@@ -867,6 +890,16 @@ static gboolean main_loop_signal_handler_int(G_GNUC_UNUSED gpointer data) {
+   g_main_loop_quit(main_loop);
+   return G_SOURCE_CONTINUE;
+ }
++static gboolean main_loop_signal_handler_usr1(G_GNUC_UNUSED gpointer data) {
++  if (!signalled) {
++    signalled = TRUE;
++    if (modes_loaded) {
++      show_mode(waiting_mode);
++    }
++  }
++  // Stay installed: a later SIGUSR1 must not end rofi.
++  return G_SOURCE_CONTINUE;
++}
+ static void show_error_dialog(void) {
+   if (!late_setup()) {
+     return;
+@@ -1029,6 +1062,11 @@ static void rofi_custom_log_function(const char *log_domain,
+  */
+ int main(int argc, char *argv[]) {
+   cmd_set_arguments(argc, argv);
++  // SIGUSR1, with -wait-for-signal: handled from here on, before the pid file
++  // of -pid is written, so that a launcher can wait for that file.
++  if (find_arg("-wait-for-signal") >= 0) {
++    g_unix_signal_add(SIGUSR1, main_loop_signal_handler_usr1, NULL);
++  }
+   if (find_arg("-log") >= 0) {
+     char *logfile = NULL;
+     find_arg_str("-log", &logfile);

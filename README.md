@@ -176,11 +176,12 @@ For bash, `. "$HOTROFI_LIB"` gives the settings as variables and these helpers (
 
 ## What it does to your system
 
-It runs with your rights only; sudo is used for the packages, after asking. It sends nothing anywhere, except
-the web searches you make, rofi-calc's download while installing, and the exchange rates qalc may fetch. It
-does not index your files: Files uses plocate's index. Outside the repository it writes to `~/.config/hotrofi`,
-`~/.config/systemd/user`, `~/.local/bin/hotrofi`, `~/.local/lib/hotrofi`, `~/.local/state/hotrofi`,
-`~/.cache/hotrofi` (with a list of settings pages beside it), `$XDG_RUNTIME_DIR/hotrofi` and KDE's shortcuts.
+It runs with your rights only; sudo is used for the packages, after asking. It sends nothing anywhere, except the
+web searches you make, rofi-calc's download while installing, rofi's if you run `hotrofi build rofi`, and the
+exchange rates qalc may fetch. It does not index your files: Files uses plocate's index. Outside the repository it
+writes to `~/.config/hotrofi`, `~/.config/systemd/user`, `~/.local/bin/hotrofi`, `~/.local/lib/hotrofi`,
+`~/.local/state/hotrofi`, `~/.cache/hotrofi` (with a list of settings pages beside it), `$XDG_RUNTIME_DIR/hotrofi`
+and KDE's shortcuts.
 
 ## How it works
 
@@ -214,9 +215,11 @@ does not index your files: Files uses plocate's index. Outside the repository it
 | `modules/`, `lib/` | the modules and their helpers; `lib/upstream.sh`: `install` and `install --ff` (the same in gmail-sync and gcalendar-sync: change them together) |
 | `system/`         | packages per system, the key in KDE, the service |
 | `defaults/`       | the settings as installed |
+| `patches/rofi/`   | two patches to rofi, built by `hotrofi build rofi` into `~/.local/lib/hotrofi/rofi`; nothing runs that rofi yet ([why](_docs/design/001-patched-rofi.md)) |
 
 Tests: `tests/run` (a few seconds, no rofi needed); `tests/windows` (D-Bus); `tests/kwin` (the key and the
-service against a real KWin without a screen, about two minutes; needs rofi and Plasma). None touches your
+service against a real KWin without a screen, about two minutes; needs rofi and Plasma); `tests/rofi` (`hotrofi build
+rofi` and its patches against a real KWin with two screens, about a minute; downloads rofi). None touches your
 settings. Issues and pull requests are welcome; please run `tests/run` first.
 
 ## License
