@@ -1,6 +1,6 @@
 # 001: hotrofi can build a rofi with two patches of its own
 
-Status: accepted, 2026-12-02.
+Status: accepted, 2026-12-02; install builds it since 2026-12-04.
 
 ## What we decided
 
@@ -12,8 +12,16 @@ Status: accepted, 2026-12-02.
 - Without their options, the patched rofi behaves as rofi 2.1.0. The new setting is the last field of rofi's
   `Settings`, so plugins built against rofi 2.1.0's headers keep their layout.
 - `hotrofi build rofi` downloads rofi at a pinned commit (`ROFI_TAG`, `ROFI_COMMIT` in `hotrofi`), applies the
-  patches and installs the result into `~/.local/lib/hotrofi/rofi`, then builds the plugins again for it.
-  Building it is optional: `install` does not do it.
+  patches and installs the result into `~/.local/lib/hotrofi/rofi`, then builds the plugins again for it. It builds
+  rofi for Wayland only (`-Dxcb=disabled -Dimdkit=false`), so the build needs no X11 libraries; in an X11 session
+  (`XDG_SESSION_TYPE=x11`) hotrofi runs the system's rofi instead.
+- `hotrofi install` does it by default, before rofi-calc and the list plugin, which are built against the headers of
+  the rofi that runs them. A stamp (`~/.local/lib/hotrofi/rofi/.hotrofi-build`: the pinned commit and a hash of the
+  patches) says what the installed one was built from; `install` builds again only when it is missing or differs,
+  and then builds rofi-calc and the plugin again too. `install --no-rofi` skips it. A build that fails does not
+  stop `install`: it warns and goes on with the rofi that is there.
+- The package lists in `system/` include the build's dependencies, so a normal `install` can build it. They stay
+  when `--no-rofi` is given.
 - When that rofi is there, hotrofi runs it everywhere (`rofi_bin`). hotrofid starts the waiting one with both
   options and no gate, and shows it with `SIGUSR1` once it has written its pid file. Without the list plugin, the
   windows only come through the gate, so hotrofid keeps the gate and the options off.
@@ -38,7 +46,6 @@ tab whose list only comes when the key is pressed.
 ## What we are not deciding
 
 - Whether the patches are proposed to rofi upstream.
-- Packages for the build: `hotrofi build rofi` names the missing headers; `install` does not install them.
 
 ## What would make us revisit this
 

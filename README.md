@@ -24,6 +24,7 @@ modules that are single files.
 | System | Fedora, Debian/Ubuntu, Arch or openSUSE (or others, by hand), with systemd |
 | Programs | rofi 2.0 or newer, Python 3.11 or newer with PyGObject, qalc (libqalculate), wl-clipboard, plocate |
 | To build the plugins | a C compiler, pkg-config, the headers of rofi, GLib and cairo; for rofi-calc also git and meson |
+| To build rofi with hotrofi's patches | git, meson, ninja, bison, flex, and the headers of GLib, cairo, Pango, gdk-pixbuf, xkbcommon and Wayland (no X11 libraries) |
 
 `install` takes care of the packages. hotrofi is developed and used on Fedora 45 with Plasma 6.8 and rofi 2.1.
 The package lists for the other systems have not been tried there: reports are welcome.
@@ -40,13 +41,19 @@ In order, this
 
 1. **checks the packages.** If some are missing, it prints the one command that installs them and asks whether
    to run it with sudo. You can run it yourself instead and start `install` again: sudo is not used then.
-   `--no-sudo` never asks; `--no-packages` skips this step, e.g. on another system.
+   `--no-sudo` never asks; `--no-packages` skips this step, e.g. on another system. The list includes what
+   building rofi needs (step 4).
 2. **creates `~/.config/hotrofi`** with the settings, leaving files that are there already. `~/.config/rofi` is
    not touched.
 3. **links `~/.local/bin/hotrofi`.** (If `hotrofi` is not found afterwards, add `~/.local/bin` to your `PATH`.)
-4. **builds two things as you**, into `~/.local/lib/hotrofi`: the plugin for the lists (`plugin/hotrofi.c`), and
-   [rofi-calc](https://github.com/svenstaro/rofi-calc), downloaded from GitHub at a pinned commit, unless your
-   system has it.
+4. **builds three things as you**, into `~/.local/lib/hotrofi`: rofi with hotrofi's two patches (`patches/rofi/`;
+   rofi 2.1.0 downloaded from GitHub at a pinned commit, for Wayland only, so the box opens on the screen that
+   is active at the key; [why](_docs/design/001-patched-rofi.md)), the plugin for the lists (`plugin/hotrofi.c`),
+   and [rofi-calc](https://github.com/svenstaro/rofi-calc), downloaded from GitHub at a pinned commit, unless your
+   system has it. rofi is built only when it is missing or the pin or the patches changed since (`install` says
+   "patched rofi: already there" otherwise); the other two are then built again for it. `--no-rofi` skips rofi
+   and keeps whatever is there (the system's, if none). When the build fails, `install` says so and goes on
+   with that rofi, which then opens on the screen that was active when the service started.
 5. **takes the Win key and turns KRunner off** (its service is masked for your account and its shortcuts are
    freed). The app menu (Alt+F1) stays. To choose otherwise **before** installing: `./hotrofi config` creates
    the settings; then edit `key` and `krunner` in `~/.config/hotrofi/config.toml`.
@@ -172,12 +179,13 @@ For bash, `. "$HOTROFI_LIB"` gives the settings as variables and these helpers (
 | Win does nothing | Is the service running (`doctor`)? Has something else taken the key? `hotrofi install` takes it again. |
 | A change has no effect | A mistake in the file: see the notification, or `doctor`. |
 | No windows in Apps, or an empty calculator | rofi was updated: `hotrofi build`. |
+| The box opens on the wrong screen | Is the patched rofi built (`doctor`)? `hotrofi install` builds it again (see its log, `~/.cache/hotrofi/rofi.log`). |
 | A program is not listed | Is it hidden (type `hidden`)? Its `.desktop` file may say `NoDisplay`. |
 
 ## What it does to your system
 
 It runs with your rights only; sudo is used for the packages, after asking. It sends nothing anywhere, except the
-web searches you make, rofi-calc's download while installing, rofi's if you run `hotrofi build rofi`, and the
+web searches you make, rofi-calc's and rofi's downloads while installing, and the
 exchange rates qalc may fetch. It does not index your files: Files uses plocate's index. Outside the repository it
 writes to `~/.config/hotrofi`, `~/.config/systemd/user`, `~/.local/bin/hotrofi`, `~/.local/lib/hotrofi`,
 `~/.local/state/hotrofi`, `~/.cache/hotrofi` (with a list of settings pages beside it), `$XDG_RUNTIME_DIR/hotrofi`
@@ -193,7 +201,7 @@ and KDE's shortcuts.
 - **The screen**: rofi takes its screen when it starts, long before the key. A KWin script
   (`system/kwin-screens.js`) tells hotrofid where the focused window and the mouse are, and the waiting rofi is
   replaced when the screen it should open on changes (`screen` in `config.toml`).
-- **With `hotrofi build rofi`**, hotrofi runs a rofi with two patches of its own (`patches/rofi/`): it loads
+- **With the patched rofi** (`hotrofi install` builds it; `hotrofi build rofi` forces it), hotrofi runs a rofi with two patches of its own (`patches/rofi/`): it loads
   everything, waits for a signal instead of the last tab, and makes its window only then, so KWin puts the box on
   its active screen at the key. It is replaced only when that is not the screen `screen` asks for: with
   `"mouse"`, unless KDE's "Active screen follows mouse" is on.
@@ -219,7 +227,7 @@ and KDE's shortcuts.
 | `modules/`, `lib/` | the modules and their helpers; `lib/upstream.sh`: `install` and `install --ff` (the same in gmail-sync and gcalendar-sync: change them together) |
 | `system/`         | packages per system, the key in KDE, the service |
 | `defaults/`       | the settings as installed |
-| `patches/rofi/`   | two patches to rofi, built by `hotrofi build rofi` into `~/.local/lib/hotrofi/rofi`; hotrofi runs that rofi when it is there ([why](_docs/design/001-patched-rofi.md)) |
+| `patches/rofi/`   | two patches to rofi, built by `hotrofi install` (or `hotrofi build rofi`) into `~/.local/lib/hotrofi/rofi`; hotrofi runs that rofi when it is there ([why](_docs/design/001-patched-rofi.md)) |
 
 Tests: `tests/run` (a few seconds, no rofi needed); `tests/windows` (D-Bus); `tests/kwin` (the key and the
 service against a real KWin without a screen, about two minutes; needs rofi and Plasma); `tests/rofi` (`hotrofi build
