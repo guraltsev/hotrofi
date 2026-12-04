@@ -13,6 +13,10 @@ The key comes from KWin over D-Bus, with no program started in between. SIGUSR1 
 rofi takes its screen when it starts, so the waiting one is started for the screen the box should open on. A KWin
 script (system/kwin-screens.js) tells us where the focused window and the mouse are; when that screen changes, the
 waiting rofi is replaced.
+
+With the rofi of hotrofi build rofi (patches/rofi/), there is no gate: that rofi loads everything, then waits for
+SIGUSR1, and only then makes its window, which KWin puts on its active screen. The waiting rofi is replaced only
+when that is not the screen the box opens on (see misplaced).
 """
 import errno, os, signal, subprocess, sys, time
 sys.dont_write_bytecode = True
@@ -56,6 +60,7 @@ class Daemon:
         self.screens = {"window": "", "mouse": ""}   # from the KWin script; "" = not known
         self.on = ""                # the screen the waiting rofi was started for
         self.moved = 0              # timer
+        self.signal = False         # the waiting rofi is shown with SIGUSR1, not through the gate
 
     # --- settings ---
     def settings(self):
@@ -148,18 +153,29 @@ class Daemon:
             return subprocess.run([f], stdin=subprocess.DEVNULL, capture_output=True, env={**self.env, "ROFI_RETV": "0"}).stdout if f else b""
 
     # --- the waiting rofi ---
-    def load(self):
+    def load(self, on=None):
+        """Start the waiting rofi, for the screen on; by default the one the box opens on."""
         self.respawn = 0
-        if os.path.exists(GATE):
-            os.unlink(GATE)
-        os.mkfifo(GATE, 0o600)
         if os.path.exists(WINDOWS):
             os.unlink(WINDOWS)
         self.shown, self.closing = 0.0, False
-        self.on = self.screen()
-        self.rofi = subprocess.Popen([*cf.rofi(self.conf), "-pid", PID, *(["-m", self.on] if self.on else [])], env={**cf.environ(self.conf), "HOTROFI_GATE": cf.gate(self.conf)},
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
-        self.fill()
+        # the patched rofi, unless the windows can only come through the gate (no plugin)
+        self.signal = cf.rofi_bin() != "rofi" and cf.gate(self.conf) != "windows"
+        if on is None:
+            # with the patched rofi, KWin places it at the key: a screen is given only when it is fixed
+            on = "" if self.signal and self.conf["screen"] in self.screens else self.screen()
+        self.on = on
+        cmd, env = [*cf.rofi(self.conf), "-pid", PID, *(["-m", on] if on else [])], cf.environ(self.conf)
+        if self.signal:
+            cmd += ["-wayland-late-surface", "-wait-for-signal"]
+        else:
+            if os.path.exists(GATE):
+                os.unlink(GATE)
+            os.mkfifo(GATE, 0o600)
+            env["HOTROFI_GATE"] = cf.gate(self.conf)
+        self.rofi = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+        if not self.signal:
+            self.fill()
         GLib.timeout_add(300, self.prime)
         GLib.child_watch_add(GLib.PRIORITY_HIGH, self.rofi.pid, self.closed, self.rofi)
         if self.want:
@@ -199,21 +215,37 @@ class Daemon:
 
     def open_gate(self):
         """Let it draw. False while it is still loading: nobody is reading the pipe yet."""
-        try:
-            fd = os.open(GATE, os.O_WRONLY | os.O_NONBLOCK)
-        except OSError as e:
-            if e.errno in (errno.ENXIO, errno.ENOENT):
+        if self.signal:
+            if not self.ready():
                 return False
-            raise
+            fd = None                                               # still loading: rofi shows once loaded
+        else:
+            try:
+                fd = os.open(GATE, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as e:
+                if e.errno in (errno.ENXIO, errno.ENOENT):
+                    return False
+                raise
         if cf.plugin():
             with open(WINDOWS + ".new", "w") as f:
                 f.write("".join(f"{t}\x1f{i}\x1f{u}\x1f{c}\n" for t, i, u, c in self.windows()))
             os.replace(WINDOWS + ".new", WINDOWS)
-        with os.fdopen(fd, "wb") as f:
-            os.set_blocking(fd, True)
-            f.write(self.rows())
+        if fd is None:
+            self.rofi.send_signal(signal.SIGUSR1)
+        else:
+            with os.fdopen(fd, "wb") as f:
+                os.set_blocking(fd, True)
+                f.write(self.rows())
         self.shown, self.want = time.monotonic(), False
         return True
+
+    def ready(self):
+        """Does the waiting rofi handle SIGUSR1? It does once it has written its pid file; before, the signal ends it."""
+        try:
+            with open(PID) as f:
+                return bool(self.rofi) and f.read().strip() == str(self.rofi.pid)
+        except OSError:
+            return False
 
     def windows(self):
         try:
@@ -254,9 +286,9 @@ class Daemon:
             if not self.rofi and self.respawn:                      # failing: try now
                 GLib.source_remove(self.respawn)
                 self.load()
-            elif self.rofi and self.on != self.screen():            # pressed before it was replaced
+            elif self.rofi and self.misplaced():                    # pressed before it was replaced
                 self.discard()
-                self.load()
+                self.load(self.screen())
             if not self.open_gate():
                 self.poll_gate()
         return GLib.SOURCE_CONTINUE
@@ -280,11 +312,26 @@ class Daemon:
         s = self.conf["screen"]
         return self.screens[s] if s in self.screens else s
 
+    def misplaced(self):
+        """Would the waiting rofi open on another screen than the box should?"""
+        want = self.screen()
+        if self.signal and not self.on:                             # KWin places it: on its active screen
+            return bool(want) and want != self.active()
+        return self.on != want
+
+    def active(self):
+        """KWin's active screen, where it puts a window that names none; "" if KWin does not answer."""
+        try:
+            return self.bus.call_sync("org.kde.KWin", "/KWin", "org.kde.KWin", "activeOutputName", None, None,
+                                      Gio.DBusCallFlags.NO_AUTO_START, 100, None).unpack()[0]
+        except GLib.Error:
+            return ""
+
     def reported(self, conn, sender, path, iface, method, args, call):
         """The KWin script: the screens of the focused window and of the mouse."""
         self.screens["window"], self.screens["mouse"] = args.unpack()
         call.return_value(None)
-        if self.rofi and not self.shown and not self.want and self.on != self.screen():
+        if self.rofi and not self.shown and not self.want and self.misplaced():
             if self.moved:                                          # the mouse crossing several: the last one
                 GLib.source_remove(self.moved)
             self.moved = GLib.timeout_add(150, self.move)
@@ -292,9 +339,9 @@ class Daemon:
     def move(self):
         """Replace the waiting rofi with one on the screen the box opens on now."""
         self.moved = 0
-        if self.rofi and not self.shown and not self.want and self.on != self.screen():
+        if self.rofi and not self.shown and not self.want and self.misplaced():
             self.discard()
-            self.load()
+            self.load(self.screen() if self.signal else None)
         return GLib.SOURCE_REMOVE
 
     def kwin(self, *_):

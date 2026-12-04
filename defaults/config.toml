@@ -36,6 +36,9 @@ krunner = "off"
 #   "DP-1"     always this screen, by its name: "kscreen-doctor -o" lists them. One that is not
 #              connected leaves it to KDE.
 # Other desktops than KDE Plasma: "window" and "mouse" leave it to the desktop.
+# With "hotrofi build rofi", KDE places the box when the key is pressed, on its active screen; that is
+# "window" unless "Active screen follows mouse" is on in System Settings. When it is not the one asked
+# for here, hotrofi starts the box again for this one: with "mouse", it can then open a little later.
 screen = "window"
 
 # --- The tabs ----------------------------------------------------------------------------------------

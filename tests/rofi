@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Gennady Uraltsev
-# hotrofi build rofi, and what its two patches do, against a real KWin with two screens and no display: the box
-# waits loaded until SIGUSR1, and is placed on the screen that is active then. Downloads rofi; about a minute.
+# hotrofi build rofi, what its two patches do, and hotrofid with it, against a real KWin with two screens and no
+# display: the box waits loaded until SIGUSR1, and is placed on the screen that is active then. Downloads rofi.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 if [[ ${1-} != inside ]]; then exec timeout 300 dbus-run-session -- "$PWD/tests/rofi" inside 2> >(grep -v dbus-daemon >&2); fi
@@ -52,6 +52,25 @@ for late in "" -wayland-late-surface; do
 done
 WAYLAND_DEBUG=1 "$R" -wait-for-signal -show drun 2>"$T/r.log" & P=$!; sleep 0.05; kill -USR1 $P; sleep 2
 eq "a signal while loading: shown once loaded" "$(( $(frames "$T/r.log") > 0 ))" 1; kill $P; wait $P 2>/dev/null
+
+# hotrofid with that rofi: no window until the key; then on KWin's active screen, or on the one config.toml asks for
+L=$T/daemon.log
+WAYLAND_DEBUG=1 stdbuf -oL ./hotrofi daemon >"$L" 2>&1 & DP=$!
+press() { kill -USR1 $DP; sleep 0.7; }
+waiting() { pgrep -P $DP -x rofi | head -1; }
+to_screen 0; sleep 3; r1=$(waiting)
+eq "hotrofid: the waiting rofi waits for the signal" "$(tr '\0' ' ' </proc/$r1/cmdline | grep -c -- '-wait-for-signal')" 1
+eq "hotrofid: no window before the key" "$(grep -c get_layer_surface "$L")" 0
+to_screen 1; press
+eq "hotrofid: shown" "$(( $(frames "$L") > 0 ))" 1
+eq "hotrofid: on the screen of the focused window" "$(screen "$L")" Virtual-1
+eq "hotrofid: the same rofi, not one started again" "$(pgrep -P $DP -x rofi | head -1)" "$r1"
+press; sleep 1
+sed -i 's/^screen = .*/screen = "mouse"/' "$XDG_CONFIG_HOME/hotrofi/config.toml"; sleep 4
+d=$(frames "$L"); press
+eq "hotrofid, screen = mouse: shown" "$(( $(frames "$L") > d ))" 1
+eq "hotrofid, screen = mouse: where the mouse is, not the window" "$(screen "$L")" Virtual-0
+press; kill $DP; wait $DP 2>/dev/null
 
 kill $KP $K; wait $K 2>/dev/null; rm -rf "$T"
 echo "$n checks, $bad failed"; (( bad == 0 ))

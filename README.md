@@ -193,6 +193,10 @@ and KDE's shortcuts.
 - **The screen**: rofi takes its screen when it starts, long before the key. A KWin script
   (`system/kwin-screens.js`) tells hotrofid where the focused window and the mouse are, and the waiting rofi is
   replaced when the screen it should open on changes (`screen` in `config.toml`).
+- **With `hotrofi build rofi`**, hotrofi runs a rofi with two patches of its own (`patches/rofi/`): it loads
+  everything, waits for a signal instead of the last tab, and makes its window only then, so KWin puts the box on
+  its active screen at the key. It is replaced only when that is not the screen `screen` asks for: with
+  `"mouse"`, unless KDE's "Active screen follows mouse" is on.
 - **Windows** come from KWin's D-Bus service for KRunner, as KWin has no protocol for rofi's own window mode.
   They are known only when the key is pressed, and rofi cannot change a loaded script's rows. So Apps and
   Windows are a plugin (`plugin/hotrofi.c`) that reads them when rofi counts its rows to draw. Programs come
@@ -215,7 +219,7 @@ and KDE's shortcuts.
 | `modules/`, `lib/` | the modules and their helpers; `lib/upstream.sh`: `install` and `install --ff` (the same in gmail-sync and gcalendar-sync: change them together) |
 | `system/`         | packages per system, the key in KDE, the service |
 | `defaults/`       | the settings as installed |
-| `patches/rofi/`   | two patches to rofi, built by `hotrofi build rofi` into `~/.local/lib/hotrofi/rofi`; nothing runs that rofi yet ([why](_docs/design/001-patched-rofi.md)) |
+| `patches/rofi/`   | two patches to rofi, built by `hotrofi build rofi` into `~/.local/lib/hotrofi/rofi`; hotrofi runs that rofi when it is there ([why](_docs/design/001-patched-rofi.md)) |
 
 Tests: `tests/run` (a few seconds, no rofi needed); `tests/windows` (D-Bus); `tests/kwin` (the key and the
 service against a real KWin without a screen, about two minutes; needs rofi and Plasma); `tests/rofi` (`hotrofi build

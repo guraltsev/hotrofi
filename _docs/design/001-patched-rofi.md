@@ -12,8 +12,14 @@ Status: accepted, 2026-12-02.
 - Without their options, the patched rofi behaves as rofi 2.1.0. The new setting is the last field of rofi's
   `Settings`, so plugins built against rofi 2.1.0's headers keep their layout.
 - `hotrofi build rofi` downloads rofi at a pinned commit (`ROFI_TAG`, `ROFI_COMMIT` in `hotrofi`), applies the
-  patches and installs the result into `~/.local/lib/hotrofi/rofi`. Building it is optional: `install` does not do
-  it, and nothing in hotrofi runs that rofi yet.
+  patches and installs the result into `~/.local/lib/hotrofi/rofi`, then builds the plugins again for it.
+  Building it is optional: `install` does not do it.
+- When that rofi is there, hotrofi runs it everywhere (`rofi_bin`). hotrofid starts the waiting one with both
+  options and no gate, and shows it with `SIGUSR1` once it has written its pid file. Without the list plugin, the
+  windows only come through the gate, so hotrofid keeps the gate and the options off.
+- KWin places the box on its active screen. When `screen` asks for another one (`"mouse"` without KDE's "Active
+  screen follows mouse", or a fixed name), hotrofid starts the waiting rofi with `-m` for it, at once when the KWin
+  script reports a change, or at the key if that comes first.
 
 ## Why now
 
@@ -31,7 +37,6 @@ tab whose list only comes when the key is pressed.
 
 ## What we are not deciding
 
-- Whether hotrofid runs the patched rofi, with which options, and what replaces the gate then.
 - Whether the patches are proposed to rofi upstream.
 - Packages for the build: `hotrofi build rofi` names the missing headers; `install` does not install them.
 
